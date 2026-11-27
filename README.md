@@ -476,8 +476,8 @@ Have an idea? [Open an issue](../../issues/new).
 <sub>Vision, design and direction</sub>
 </td>
 <td align="center" width="200">
-<a href="https://www.anthropic.com/claude"><img src="https://github.com/anthropics.png?size=192" width="96" height="96" alt="Claude" /></a><br />
-<a href="https://www.anthropic.com/claude"><b>Claude</b></a><br />
+<a href="https://claude.ai"><img src="https://upload.wikimedia.org/wikipedia/commons/b/b0/Claude_AI_symbol.svg" width="96" height="96" alt="Claude logo" /></a><br />
+<a href="https://claude.ai"><b>Claude</b></a><br />
 <sub>AI pair programmer</sub><br />
 <sub>by Anthropic</sub>
 </td>
@@ -492,7 +492,7 @@ Released under the [MIT License](LICENSE). Free to use, modify and share, with t
 
 ## Acknowledgements
 
-Inspired by the open-source OSINT community, especially [Sherlock](https://github.com/sherlock-project/sherlock) and [Maigret](https://github.com/soxoj/maigret). Built on [Pillow](https://github.com/python-pillow/Pillow), [requests](https://github.com/psf/requests), [pillow-heif](https://github.com/bigcat88/pillow_heif) and [ExifRead](https://github.com/ianare/exif-py). Reverse geocoding by [OpenStreetMap Nominatim](https://nominatim.org/) (© OpenStreetMap contributors).
+Inspired by the open-source OSINT community, especially [Sherlock](https://github.com/sherlock-project/sherlock) and [Maigret](https://github.com/soxoj/maigret). Built on [Pillow](https://github.com/python-pillow/Pillow), [requests](https://github.com/psf/requests), [pillow-heif](https://github.com/bigcat88/pillow_heif) and [ExifRead](https://github.com/ianare/exif-py). Reverse geocoding by [OpenStreetMap Nominatim](https://nominatim.org/) (© OpenStreetMap contributors). Claude logo via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg) (CC0). Claude is a trademark of Anthropic.
 
 <div align="center">
 <br />
