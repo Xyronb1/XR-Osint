@@ -7,3 +7,5 @@ Pillow>=9.1
 pillow-heif>=0.10   # HEIC / HEIF photos
 ExifRead>=3.0       # additional EXIF / MakerNote tags
 PySocks>=1.7        # SOCKS4a / SOCKS5h proxy and Tor routing
+phonenumbers>=8.13  # phone number analysis (country, carrier, line type)
+opencv-python-headless>=4.8  # face comparison (YuNet + SFace, models download on first use)

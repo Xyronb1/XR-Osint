@@ -46,7 +46,7 @@ Write-Host "Installing dependencies and PyInstaller"
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 Write-Host "Building XR Osint"
-$excluded = @("numpy", "matplotlib", "pandas", "scipy", "PyQt5", "PySide6", "IPython")
+$excluded = @("matplotlib", "pandas", "scipy", "PyQt5", "PySide6", "IPython")
 $excludeArgs = $excluded | ForEach-Object { @("--exclude-module", $_) }
 & $py -m PyInstaller --noconfirm --clean --onedir --windowed `
     --name "XR Osint" `
@@ -55,6 +55,7 @@ $excludeArgs = $excluded | ForEach-Object { @("--exclude-module", $_) }
     --add-data "$icon;." `
     --add-data "$sites;." `
     --collect-all pillow_heif `
+    --collect-all phonenumbers `
     @excludeArgs `
     --distpath $dist `
     --workpath (Join-Path $root "build") `
@@ -65,6 +66,10 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 $exe = Join-Path $dist "XR Osint\XR Osint.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "Build finished but $exe is missing (antivirus quarantine?)" }
 Write-Host "Built: $exe"
+
+# OpenCV ships a 40 MB FFmpeg plugin for video I/O; face comparison only reads still images.
+Get-ChildItem -LiteralPath (Join-Path $dist "XR Osint\_internal\cv2") -Filter "opencv_videoio_ffmpeg*.dll" -ErrorAction SilentlyContinue |
+    Remove-Item -Force
 
 if ($Zip) {
     $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -replace '\.0\.0$', '' -replace '\.0$', ''

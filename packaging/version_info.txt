@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(14, 0, 0, 0),
-    prodvers=(14, 0, 0, 0),
+    filevers=(14, 1, 0, 0),
+    prodvers=(14, 1, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'XR'),
         StringStruct('FileDescription', 'XR Osint - Username & Photo Intelligence Suite'),
-        StringStruct('FileVersion', '14.0.0.0'),
+        StringStruct('FileVersion', '14.1.0.0'),
         StringStruct('InternalName', 'XR Osint'),
         StringStruct('LegalCopyright', 'Copyright (c) 2026 Xyron. MIT License.'),
         StringStruct('OriginalFilename', 'XR Osint.exe'),
         StringStruct('ProductName', 'XR Osint Suite Pro'),
-        StringStruct('ProductVersion', '14.0.0.0')
+        StringStruct('ProductVersion', '14.1.0.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [0x0409, 1200])])

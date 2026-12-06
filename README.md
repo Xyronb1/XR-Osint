@@ -6,7 +6,7 @@
 
 <br />
 
-**One window to hunt a username across 15,000+ sites and to pull every trace out of a photo:<br />EXIF, GPS, edit history, compression fingerprints and hidden payloads.**
+**One window to hunt a username across 15,000+ sites, investigate an e-mail address or phone number,<br />and pull every trace out of a photo: EXIF, GPS, edit history, hidden payloads and faces.**
 
 <br />
 
@@ -15,7 +15,7 @@
 
 <br /><br />
 
-<a href="../../releases/latest"><img src="https://img.shields.io/badge/release-v14.0-000000?style=flat-square&logo=github&logoColor=white" alt="Latest release v14.0" /></a>
+<a href="../../releases/latest"><img src="https://img.shields.io/badge/release-v14.1-000000?style=flat-square&logo=github&logoColor=white" alt="Latest release v14.1" /></a>
 <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-000000?style=flat-square&logo=windows&logoColor=white" alt="Platform" />
 <img src="https://img.shields.io/badge/python-3.10%2B-000000?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+" />
 <img src="https://img.shields.io/badge/GUI-Tkinter-000000?style=flat-square" alt="Tkinter" />
@@ -44,14 +44,16 @@
 <br />
 
 > [!NOTE]
-> **New in v14.0:** an intelligence engine with **15,127 sites** from the Sherlock and Maigret databases, a canary self-check on every hit, live site calibration, profile data extraction, link pivots with recursive search, avatar matching, a merged **identity profile**, and deep photo intel (ELA heatmap, perceptual hashes, embedded strings, sun position, Plus Code). See [the changelog](CHANGELOG.md).
+> **New in v14.1:** an **E-mail & Phone** page (Gravatar, GitHub commit search, PGP keys, breach check, mail server DNS; phone country, carrier, line type and messenger links), **face comparison** between two photos (runs fully offline), a fully re-run site calibration (**11,803 sites verified**), a sharp taskbar icon on high-DPI screens and no more white title bar flash at start-up.
+>
+> **v14.0:** an intelligence engine with **15,127 sites** from the Sherlock and Maigret databases, a canary self-check on every hit, live site calibration, profile data extraction, link pivots with recursive search, avatar matching, a merged **identity profile**, and deep photo intel (ELA heatmap, perceptual hashes, embedded strings, sun position, Plus Code). See [the changelog](CHANGELOG.md).
 
 ## Why XR Osint?
 
 Username OSINT usually means juggling a terminal tool for usernames, another one for EXIF, a map tab and a spreadsheet. XR Osint puts the whole loop in one native Windows app:
 
 - **It guesses like a human.** A target rarely uses the same handle everywhere. XR Osint generates realistic variations (`john_doe`, `johndoe`, `j.doe`, `jdoe_`, vowel drops, swapped tokens…), respecting every platform's own username rules, and checks them all.
-- **It searches everywhere.** 15,127 sites from the Sherlock and Maigret databases plus 77 hand-tuned checkers, live-tested against a known account and a random name, so broken sites are skipped, and every hit is re-checked with a canary handle.
+- **It searches everywhere.** 15,127 sites from the Sherlock and Maigret databases plus 77 hand-tuned checkers, live-tested against a known account and a random name (11,803 verified), so broken sites are skipped, and every hit is re-checked with a canary handle.
 - **It refuses to lie to you.** Every probe ends in one of eleven explicit states. A login wall is *Unverified*, not *Not found*. A 403 is *Access denied*, not *Missing*. Soft-404 pages are caught by comparing the target against a random "canary" handle.
 - **It reads photos like a forensic tool.** Beyond EXIF and GPS it parses the raw JPEG/PNG/WebP structure: quantization tables, compression quality, ICC profiles, XMP edit history, embedded thumbnails, appended ZIP payloads and AI / C2PA markers.
 - **Everything stays local.** Results live in a local SQLite file. Tokens are encrypted with Windows DPAPI. Nothing is uploaded unless you explicitly confirm a visual search.
@@ -79,6 +81,16 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 </td>
 <td width="50%" valign="top">
 
+### E-mail & phone intelligence
+- **Mail server**: MX records, the provider behind them (Google, Microsoft 365, Yandex, Proton…), SPF and DMARC; a domain without MX is flagged as fake
+- **Gravatar** profile: username, name, location, bio, linked accounts and avatar
+- **GitHub commit search**: accounts that committed with the address, their repos and the names used
+- **PGP keys** from keys.openpgp.org and keyserver.ubuntu.com
+- **Breach check** with the free XposedOrNot API, or Have I Been Pwned when `HIBP_API_KEY` is set: breach names, dates and leaked data types (never passwords)
+- Free / custom / **disposable** domain detection, Gmail dot and `+tag` canonical form
+- One-click **username pivot**: handles found for the address start a username scan
+- **Phone numbers** (offline, libphonenumber): validity, country and region, original carrier, line type (mobile, landline, VoIP…), time zones, every format, WhatsApp / Telegram / Truecaller and search links
+
 ### Results & reporting
 - Grouped, collapsible table with **platform badges** and **status dots**
 - **Result detail drawer**: verification rationale, how the candidate was derived, HTTP status, confidence score
@@ -104,6 +116,7 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 - Trailing-data / **polyglot detection** (ZIP, RAR, 7z appended after the image)
 - **Deep intel**: SHA-1 / pHash / dHash / aHash, dominant colours, **ELA heatmap**, embedded strings (paths, OS user names, e-mails, URLs), crop factor, **Plus Code**, **sun elevation** and time-zone checks
 - **Load from URL**, Google Lens, Yandex, **Bing** and **TinEye** reverse search
+- **Face comparison**: finds every face in two photos (OpenCV YuNet) and scores the closest pair (SFace, cosine threshold 0.363); runs on your PC, nothing is uploaded
 - **AI / C2PA trace** detection, platform-origin hints from file names (WhatsApp, Telegram, screenshots)
 - HEIC/HEIF support, 100 MB and 50 MP safety limits
 
@@ -139,6 +152,12 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 <img src="assets/screenshots/scan-progress.png" alt="A scan in progress with the progress ring at 46 percent and an ETA" width="100%" />
 
 <sub><b>Live scan:</b> the progress ring, ETA, and per-platform counters update as results stream in. Found profiles are pinned to the top.</sub>
+
+<br /><br />
+
+<img src="assets/screenshots/contact-intel.png" alt="The E-mail and Phone page with a fictional demo address: mail server, Gravatar and GitHub results" width="100%" />
+
+<sub><b>E-mail & Phone:</b> mail server and provider, Gravatar profile, GitHub accounts that committed with the address, PGP keys, known breaches and one-click username pivots (demo data).</sub>
 
 <br /><br />
 
@@ -274,7 +293,7 @@ The file type is chosen from the **magic bytes**, not the extension, so a PNG sa
 
 ### Option 1: Download (recommended)
 
-1. Open the [**latest release**](../../releases/latest) and download `XR-Osint-v14.0-win64.zip`.
+1. Open the [**latest release**](../../releases/latest) and download `XR-Osint-v14.1-win64.zip`.
 2. Unzip it anywhere, for example `%LOCALAPPDATA%\Programs\XR Osint`.
 3. Run `XR Osint.exe`.
 
@@ -322,6 +341,14 @@ The script creates an isolated virtual environment in `.venv-build`, installs th
 2. Read the cards on the left: file integrity, location & GPS, device & traces.
 3. Switch between **EXIF & GPS Tags**, **Deep Forensic Analysis** and **Full Report**, and filter the tag table.
 4. Use the quick actions: map, Street View, Google Lens / Yandex visual search, embedded thumbnail, save as TXT. Right-click **Open Map** for OpenStreetMap, Bing and Yandex.
+5. **Compare Faces** asks for a second photo and shows the closest face pair with its similarity score. The face model (~39 MB, SHA-256 checked) downloads once on first use.
+
+### Investigating an e-mail or phone number
+
+1. Open **E-mail & Phone** and type an address or a number. The type is detected as you type.
+2. For local numbers without a country code, pick the **Default country** first.
+3. Press <kbd>Enter</kbd>. E-mail lookups run in parallel and take a few seconds; phone analysis is instant and offline.
+4. Click a link to open it, or a highlighted **@username** to scan it on the Username page. **Copy Report** and **Save TXT** export the result.
 
 ### Keyboard shortcuts
 
@@ -330,7 +357,7 @@ The script creates an isolated virtual environment in `.venv-build`, installs th
 | <kbd>Enter</kbd> · <kbd>F5</kbd> | Start a scan |
 | <kbd>Esc</kbd> | Stop the running scan / close the detail drawer |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Focus the search box of the current page |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>4</kbd> | Username · Photo · History · Settings |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>5</kbd> | Username · Photo · E-mail & Phone · History · Settings |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | Load a photo |
 | <kbd>Ctrl</kbd> + <kbd>E</kbd> | Export the report |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | Copy the selected result's URL |
@@ -351,6 +378,7 @@ Delete the `XR_OSINT` folder to reset everything.
 
 - **No telemetry.** The app only talks to the sites you scan, OpenStreetMap Nominatim (for reverse geocoding a photo's GPS) and, only after you confirm, the temporary image host used for visual search.
 - **Visual search is opt-in and sanitized.** Before a photo is sent to Google Lens / Yandex it is decoded, re-encoded as a fresh JPEG (max 2048 px) **without any EXIF, GPS or camera serials**, and uploaded to a temporary host that deletes it after one hour. You confirm every upload.
+- **E-mail lookups are queries.** Analyzing an address sends it to Gravatar, the GitHub API, two PGP keyservers, a DNS-over-HTTPS resolver and (if the breach check is on) XposedOrNot or Have I Been Pwned. Phone analysis and face comparison never leave your PC.
 - **Proxy / Tor.** Set `socks5h://127.0.0.1:9050` to route scans through Tor. `socks5://` is upgraded to `socks5h://` automatically so DNS lookups don't leak. **Test Connection** shows your exit IP and whether it is a Tor exit.
 - **Isolated browsing.** Result links open in Tor Browser, Brave, Firefox or Chrome private mode when one is installed, so your logged-in sessions don't touch the target's profile.
 - **Secrets.** The optional API token is encrypted with Windows DPAPI and is never written in plain text unless DPAPI is unavailable (you are warned).
@@ -477,6 +505,7 @@ No, unless you click **Google Lens** or **Yandex OSINT** and confirm the prompt.
 - [ ] More dedicated checkers (Reddit, GitHub, Twitch) with API-level verification
 - [ ] Batch mode: scan a list of usernames from a file
 - [x] Sherlock + Maigret site databases with self-validation (v14)
+- [x] E-mail & phone intelligence, face comparison (v14.1)
 - [ ] Graph view of correlated accounts
 - [ ] Full English translations for the remaining Turkish forensic messages
 - [ ] Optional CLI for headless scans

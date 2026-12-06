@@ -2,6 +2,21 @@
 
 All notable changes to XR Osint. Versions follow the app's own numbering.
 
+## v14.1 — 2026-12-06
+
+### Added
+- **E-mail & Phone page.** E-mail: MX / SPF / DMARC over DNS-over-HTTPS with provider detection, Gravatar profile, GitHub accounts found through commit search, PGP keys (keys.openpgp.org, keyserver.ubuntu.com), breach check (XposedOrNot, or Have I Been Pwned with `HIBP_API_KEY`), free / custom / disposable domain detection, canonical form, search links and one-click username pivots. Phone: libphonenumber analysis (validity, country, region, original carrier, line type, time zones, formats) with WhatsApp, Telegram, Truecaller and search links. Copy and TXT export.
+- **Face comparison** on the Photo page: OpenCV YuNet finds the faces, SFace scores the closest pair against the reference threshold (0.363). Runs offline; the models download once and are SHA-256 checked.
+- **Automated tests** (`tests/test_core.py`, pytest): e-mail parsing, phone analysis, PGP and SSH parsing, GitHub variations, site tiers.
+
+### Changed
+- **Site calibration re-run** for every site that hit a network error in v14.0: 13,618 sites now have a definite answer, 11,803 pass and 1,726 that failed are skipped by default.
+- Version 14.1; new requirements `phonenumbers` and `opencv-python-headless` (both optional when running from source).
+
+### Fixed
+- **Blurry taskbar icon** on scaled displays: the window now gets DPI-sized icons straight from the .ico instead of an upscaled 32 px frame.
+- **White title bar flash at start-up**: the window stays invisible until the dark title bar and the whole UI are ready. Dialogs get the same treatment.
+
 ## v14.0 — 2026-12-05
 
 ### Added
