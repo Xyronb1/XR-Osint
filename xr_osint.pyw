@@ -6,6 +6,7 @@ import sys
 import warnings
 import re
 import csv
+import difflib
 import html
 import json
 import time
@@ -26,6 +27,7 @@ import concurrent.futures
 import io
 import struct
 import zlib
+import math
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import tkinter.font as tkfont
@@ -150,6 +152,8 @@ class ScanResult:
     rationale: str = ""
     candidate_reason: str = ""
     _formatted_override: Optional[str] = None
+    intel: dict = field(default_factory=dict)
+    source: str = ""
 
     def __post_init__(self):
         if self.confidence_score is None:
@@ -345,12 +349,12 @@ USER_AGENTS = [
 CRAWLER_UA_FB = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 CRAWLER_UA_TW = "Twitterbot/1.0"
 
-SUPPORTED_PLATFORMS = ["Instagram", "TikTok", "Twitter (X)", "YouTube", "Roblox", "Steam"]
+SUPPORTED_PLATFORMS = ["Instagram", "TikTok", "Twitter (X)", "YouTube", "Roblox", "Steam", "GitHub"]
 DEPTH_KEYS = ["quick", "standard", "deep"]
 DEPTH_BUDGETS = {"quick": 60, "standard": 180, "deep": 450}
 MAX_FORENSIC_FILE_SIZE = 100 * 1024 * 1024  # 100 MB safety limit
 THEME_KEYS = ["system", "dark", "light"]
-SCOPE_PRESET_KEYS = ["core_6", "all_global", "tech", "social", "gaming", "creative", "identity"]
+SCOPE_PRESET_KEYS = ["core_6", "all_global", "tech", "social", "gaming", "creative", "identity", "sherlock", "mega", "max"]
 
 OSINT_SITE_CATALOG = {
     # ── Category 1: Tech / Coding (22 Platforms) ────────────────────────
@@ -359,6 +363,7 @@ OSINT_SITE_CATALOG = {
         "url": "https://github.com/{}",
         "probe_url": "https://github.com/{}",
         "check_type": "status_code", "error_code": 404,
+        "special": "check_github_profile",
         "regex": r"^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$",
     },
     "GitLab": {
@@ -881,7 +886,7 @@ TRANSLATIONS = {
             "🎨 Medya & Yaratıcı",
             "🪪 Kimlik & Portfolyo"
         ],
-        "scope_info_core": "🎯 6 Temel Platform (Varyasyon Modu: 60/180/450 permütasyon)",
+        "scope_info_core": "🎯 7 Temel Platform (Varyasyon Modu: 60/180/450 permütasyon)",
         "scope_info_global": "🌐 70+ Doğrulanmış Global Platform (Sherlock / Maigret motoru)",
         "scope_info_tech": "💻 22 Geliştirici Platformu (GitHub, GitLab, Docker, Dev.to...)",
         "scope_info_social": "💬 16 Sosyal Platform (Telegram, Reddit, Pinterest, Bluesky...)",
@@ -1045,7 +1050,7 @@ TRANSLATIONS = {
             "🎨 Media & Creative",
             "🪪 Identity & Portfolio"
         ],
-        "scope_info_core": "🎯 6 Core Platforms (Permutation Variation Mode: 60/180/450)",
+        "scope_info_core": "🎯 7 Core Platforms (Permutation Variation Mode: 60/180/450)",
         "scope_info_global": "🌐 70+ Verified Global Platforms (Sherlock / Maigret Engine)",
         "scope_info_tech": "💻 22 Developer Platforms (GitHub, GitLab, Docker, Dev.to...)",
         "scope_info_social": "💬 16 Social Platforms (Telegram, Reddit, Pinterest, Bluesky...)",
@@ -1209,7 +1214,7 @@ TRANSLATIONS = {
             "🎨 Медиа и творчество",
             "🪪 Профили и портфолио"
         ],
-        "scope_info_core": "🎯 6 основных платформ (Режим вариаций: 60/180/450)",
+        "scope_info_core": "🎯 7 основных платформ (Режим вариаций: 60/180/450)",
         "scope_info_global": "🌐 70+ проверенных глобальных платформ (Sherlock / Maigret)",
         "scope_info_tech": "💻 22 платформы разработки (GitHub, GitLab, Docker, Dev.to...)",
         "scope_info_social": "💬 16 платформ сообществ (Telegram, Reddit, Pinterest...)",
@@ -1690,8 +1695,8 @@ def generate_variations(base_name, platform=None, refresh_mode=False, exclude_se
     exclude_set = set(exclude_set) if exclude_set else set()
 
     allow_dot = platform in ("Instagram", "TikTok", "YouTube", "Steam")
-    allow_dash = platform in ("YouTube", "Steam")
-    max_len = {"Twitter (X)": 15, "Roblox": 20, "TikTok": 24, "Instagram": 30, "YouTube": 30, "Steam": 32}.get(platform, 30)
+    allow_dash = platform in ("YouTube", "Steam", "GitHub")
+    max_len = {"Twitter (X)": 15, "Roblox": 20, "TikTok": 24, "Instagram": 30, "YouTube": 30, "Steam": 32, "GitHub": 39}.get(platform, 30)
     min_len = 3 if platform == "Roblox" else (2 if platform in ("TikTok", "Steam") else 1)
 
     clean_alnum = re.sub(r"[^a-zA-Z0-9]", "", base).lower()
@@ -1863,6 +1868,11 @@ def generate_variations(base_name, platform=None, refresh_mode=False, exclude_se
             cand = re.sub(r"[^a-zA-Z0-9_.]", "", cand).strip(".")
         elif platform in ("YouTube", "Steam"):
             cand = re.sub(r"[^a-zA-Z0-9_.\-]", "", cand).strip(".-")
+        elif platform == "GitHub":
+            # GitHub logins: letters, digits and single inner hyphens only (no _ or .)
+            cand = re.sub(r"[_.]", "-", cand)
+            cand = re.sub(r"[^a-zA-Z0-9\-]", "", cand)
+            cand = re.sub(r"-{2,}", "-", cand).strip("-")
 
         if not (min_len <= len(cand) <= max_len):
             continue
@@ -1889,6 +1899,7 @@ class AdaptivePacer:
             "YouTube": 0.22,
             "Steam": 0.36,
             "Roblox": 0.25,
+            "GitHub": 0.30,
         }
         self._penalty_multiplier = {p: 1.0 for p in SUPPORTED_PLATFORMS}
 
@@ -1944,6 +1955,11 @@ class AdaptivePacer:
     def is_cooling_down(self, platform):
         with self._lock:
             return self._next_allowed.get(platform, 0) - time.time() > 1.8
+
+    def cooling_platforms(self, limit=2):
+        now = time.time()
+        with self._lock:
+            return [p for p, t in self._next_allowed.items() if t - now > 1.8][:limit]
 
 
 def check_instagram_profile(username, session=None, cancel_event=None, pacer=None):
@@ -2222,6 +2238,303 @@ def check_steam_profile(username, session=None, cancel_event=None, pacer=None):
         return ScanResult("Steam", username, url, ScanStatus.NETWORK_ERROR, -2)
 
 
+# ── GitHub: page check + API enrichment (ID, commit e-mails, SSH / GPG keys) ──
+GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+GITHUB_RESERVED = frozenset({
+    "about", "account", "apps", "blog", "codespaces", "collections", "contact", "customer-stories", "dashboard",
+    "enterprise", "events", "explore", "features", "gist", "issues", "join", "login", "logout", "marketplace",
+    "new", "notifications", "orgs", "organizations", "pricing", "pulls", "search", "security", "settings",
+    "signup", "site", "sponsors", "team", "topics", "trending", "readme", "github", "copilot", "solutions",
+})
+_GITHUB_API_LOCK = threading.Lock()
+_GITHUB_API_STATE = {"remaining": 60, "reset": 0.0}
+_GITHUB_NOREPLY_RE = re.compile(r"@users\.noreply\.github\.com$", re.I)
+
+
+def _github_api(path: str, session, timeout: float = 6.0):
+    """GET https://api.github.com/<path>. Honours the rate limit (60/h without a token, 5000/h with
+    GITHUB_TOKEN in the environment). Returns (http_status, parsed_json_or_None); 0 means network error."""
+    with _GITHUB_API_LOCK:
+        if _GITHUB_API_STATE["remaining"] <= 1 and time.time() < _GITHUB_API_STATE["reset"]:
+            return 429, None
+    headers = {"User-Agent": "XR-Osint", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        r = session.get("https://api.github.com/" + path.lstrip("/"), headers=headers, timeout=timeout)
+    except requests.exceptions.RequestException:
+        return 0, None
+    try:
+        remaining = int(r.headers.get("X-RateLimit-Remaining", ""))
+        reset = float(r.headers.get("X-RateLimit-Reset", "0") or 0)
+        with _GITHUB_API_LOCK:
+            _GITHUB_API_STATE["remaining"] = remaining
+            _GITHUB_API_STATE["reset"] = reset
+    except ValueError:
+        pass
+    if r.status_code != 200:
+        return r.status_code, None
+    try:
+        return 200, r.json()
+    except ValueError:
+        return 200, None
+
+
+def _github_api_budget() -> int:
+    with _GITHUB_API_LOCK:
+        if time.time() >= _GITHUB_API_STATE["reset"] and _GITHUB_API_STATE["remaining"] <= 1:
+            return 60
+        return _GITHUB_API_STATE["remaining"]
+
+
+def _pgp_user_ids(armored: str) -> list:
+    """Returns the User ID strings ("Name <mail>") of every key in an ASCII-armored OpenPGP block."""
+    uids = []
+    for block in re.findall(r"-----BEGIN PGP PUBLIC KEY BLOCK-----(.*?)-----END PGP PUBLIC KEY BLOCK-----", armored or "", re.S):
+        lines, body_started = [], False
+        for line in block.strip().splitlines():
+            line = line.strip()
+            if not body_started:
+                if not line:
+                    body_started = True
+                    continue
+                if ":" in line:
+                    continue
+                body_started = True
+            if line.startswith("=") and len(line) == 5:
+                break  # CRC24 checksum
+            lines.append(line)
+        try:
+            data = base64.b64decode("".join(lines), validate=False)
+        except (ValueError, TypeError):
+            continue
+        i = 0
+        try:
+            while i < len(data):
+                head = data[i]
+                i += 1
+                if not head & 0x80:
+                    break
+                if head & 0x40:  # new packet format
+                    tag = head & 0x3F
+                    first = data[i]
+                    i += 1
+                    if first < 192:
+                        length = first
+                    elif first < 224:
+                        length = ((first - 192) << 8) + data[i] + 192
+                        i += 1
+                    elif first == 255:
+                        length = int.from_bytes(data[i:i + 4], "big")
+                        i += 4
+                    else:
+                        break  # partial lengths never occur in key material
+                else:  # old packet format
+                    tag = (head >> 2) & 0x0F
+                    ltype = head & 0x03
+                    if ltype == 0:
+                        length = data[i]
+                        i += 1
+                    elif ltype == 1:
+                        length = int.from_bytes(data[i:i + 2], "big")
+                        i += 2
+                    elif ltype == 2:
+                        length = int.from_bytes(data[i:i + 4], "big")
+                        i += 4
+                    else:
+                        length = len(data) - i
+                if tag == 13:
+                    uid = data[i:i + length].decode("utf-8", "replace").strip()
+                    if uid and uid not in uids:
+                        uids.append(uid)
+                i += length
+        except IndexError:
+            pass
+    return uids
+
+
+def _ssh_key_summary(text: str) -> list:
+    """'ssh-ed25519 AAAA…' lines → [{'type': 'ssh-ed25519', 'fp': 'SHA256:…'}] (same fingerprint as ssh-keygen -l)."""
+    keys = []
+    for line in (text or "").splitlines()[:20]:
+        parts = line.strip().split()
+        if len(parts) < 2 or not parts[0].startswith(("ssh-", "ecdsa-", "sk-")):
+            continue
+        try:
+            blob = base64.b64decode(parts[1], validate=True)
+        except (ValueError, TypeError):
+            continue
+        fp = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+        keys.append({"type": parts[0], "fp": f"SHA256:{fp}"})
+    return keys
+
+
+def _add_email(bucket: dict, email: str, name: str, source: str):
+    email = (email or "").strip().lower()
+    if not email or "@" not in email or email in ("noreply@github.com", "actions@github.com") or email.endswith("@localhost"):
+        return
+    entry = bucket.setdefault(email, {"email": email, "names": [], "sources": [], "noreply": bool(_GITHUB_NOREPLY_RE.search(email))})
+    if name and name not in entry["names"]:
+        entry["names"].append(name)
+    if source not in entry["sources"]:
+        entry["sources"].append(source)
+
+
+def github_deep_intel(login: str, session=None, cancel_event=None, deep: bool = True) -> dict:
+    """Profile (users API) and, when deep, commit e-mails, top repositories, SSH and GPG keys."""
+    session = session or get_thread_session()
+    intel = {}
+    if _github_api_budget() > 2:
+        st, data = _github_api(f"users/{urllib.parse.quote(login)}", session)
+        if st == 200 and isinstance(data, dict):
+            login = data.get("login") or login
+            intel.update({k: v for k, v in {
+                "github_id": data.get("id"), "account_type": data.get("type"), "name": _clean_text(data.get("name"), 120),
+                "company": _clean_text(data.get("company"), 120), "website": _clean_text(data.get("blog"), 200),
+                "location": _clean_text(data.get("location"), 120), "bio": _clean_text(data.get("bio"), 300),
+                "email_public": data.get("email") or "", "twitter": data.get("twitter_username") or "",
+                "followers": data.get("followers"), "following": data.get("following"),
+                "public_repos": data.get("public_repos"), "public_gists": data.get("public_gists"),
+                "created": (data.get("created_at") or "")[:10], "updated": (data.get("updated_at") or "")[:10],
+                "avatar": data.get("avatar_url") or "", "hireable": data.get("hireable"),
+            }.items() if v not in (None, "", [], {})})
+    if not deep or (cancel_event and cancel_event.is_set()):
+        return intel
+    emails = {}
+    if intel.get("email_public"):
+        _add_email(emails, intel["email_public"], intel.get("name", ""), "profile")
+    headers = {"User-Agent": random.choice(USER_AGENTS)}
+    # Keys are served by github.com itself and don't count against the API limit.
+    try:
+        r = session.get(f"https://github.com/{urllib.parse.quote(login)}.keys", headers=headers, timeout=6)
+        if r.status_code == 200:
+            keys = _ssh_key_summary(r.text)
+            if keys:
+                intel["ssh_keys"] = keys
+        r = session.get(f"https://github.com/{urllib.parse.quote(login)}.gpg", headers=headers, timeout=6)
+        if r.status_code == 200 and "BEGIN PGP" in r.text:
+            uids = _pgp_user_ids(r.text)
+            intel["gpg_uids"] = uids[:10]
+            for uid in uids:
+                m = re.match(r"^(.*?)\s*<([^<>\s]+@[^<>\s]+)>", uid)
+                if m:
+                    _add_email(emails, m.group(2), m.group(1).strip(), "gpg")
+    except requests.exceptions.RequestException:
+        pass
+    if cancel_event and cancel_event.is_set():
+        return intel
+    # Commit e-mails: public push events first, then the newest own repository's commits.
+    if _github_api_budget() > 3:
+        st, events = _github_api(f"users/{urllib.parse.quote(login)}/events/public?per_page=100", session)
+        if st == 200 and isinstance(events, list):
+            for ev in events:
+                if ev.get("type") != "PushEvent":
+                    continue
+                for c in (ev.get("payload") or {}).get("commits") or []:
+                    a = c.get("author") or {}
+                    _add_email(emails, a.get("email"), a.get("name"), "commit")
+    if _github_api_budget() > 3 and not (cancel_event and cancel_event.is_set()):
+        st, repos = _github_api(f"users/{urllib.parse.quote(login)}/repos?type=owner&sort=pushed&per_page=100", session)
+        if st == 200 and isinstance(repos, list):
+            own = [x for x in repos if isinstance(x, dict) and not x.get("fork")]
+            langs = {}
+            for x in own:
+                if x.get("language"):
+                    langs[x["language"]] = langs.get(x["language"], 0) + 1
+            if langs:
+                intel["languages"] = [k for k, _ in sorted(langs.items(), key=lambda kv: -kv[1])[:6]]
+            top = sorted(own, key=lambda x: -(x.get("stargazers_count") or 0))[:5]
+            if top:
+                intel["top_repos"] = [f"{x.get('name')} ★{x.get('stargazers_count', 0)}" for x in top]
+            for x in own[:2]:
+                if (x.get("size") or 0) <= 0 or _github_api_budget() <= 3:
+                    continue
+                st, commits = _github_api(f"repos/{urllib.parse.quote(login)}/{urllib.parse.quote(x.get('name') or '')}"
+                                          f"/commits?author={urllib.parse.quote(login)}&per_page=30", session)
+                if st == 200 and isinstance(commits, list):
+                    for c in commits:
+                        info = c.get("commit") or {}
+                        for role in ("author", "committer"):
+                            a = info.get(role) or {}
+                            _add_email(emails, a.get("email"), a.get("name"), f"commit:{x.get('name')}")
+                    break
+    if emails:
+        ordered = sorted(emails.values(), key=lambda e: (e["noreply"], -len(e["sources"])))
+        intel["emails"] = ordered[:12]
+        for e in ordered:
+            for nm in e["names"]:
+                if nm and not intel.get("name") and " " in nm:
+                    intel["name"] = nm
+    if intel.get("twitter"):
+        intel.setdefault("links", []).append({"site": "Twitter (X)", "username": intel["twitter"],
+                                              "url": f"https://x.com/{intel['twitter']}"})
+    return intel
+
+
+def check_github_profile(username, session=None, cancel_event=None, pacer=None, deep=False):
+    """GitHub has true 404s; a 200 page is confirmed only if it really is a profile (not a reserved route)."""
+    session = session or get_thread_session()
+    url = f"https://github.com/{urllib.parse.quote(username)}"
+    if not GITHUB_LOGIN_RE.match(username or "") or username.lower() in GITHUB_RESERVED:
+        return ScanResult("GitHub", username, url, ScanStatus.INVALID_SYNTAX, 0, rationale="GitHub kullanıcı adı kuralına uymuyor")
+    if pacer is not None and not pacer.wait_turn("GitHub", cancel_event):
+        return ScanResult("GitHub", username, url, ScanStatus.RATE_LIMITED, -1)
+    headers = {"User-Agent": random.choice(USER_AGENTS), "Accept-Language": "en-US,en;q=0.9"}
+    try:
+        r = session.get(url, headers=headers, timeout=7, allow_redirects=True)
+        if r.status_code == 429:
+            if pacer is not None:
+                pacer.register_rate_limit("GitHub", r.headers.get("Retry-After"))
+            return ScanResult("GitHub", username, url, ScanStatus.RATE_LIMITED, -1, http_status=429, rationale="GitHub istek hız sınırı (429)")
+        if pacer is not None:
+            pacer.register_success("GitHub")
+        st = r.status_code if isinstance(getattr(r, "status_code", None), int) else 0
+        if st == 404:
+            return ScanResult("GitHub", username, url, ScanStatus.NOT_FOUND, 0, http_status=404)
+        if st >= 500:
+            return ScanResult("GitHub", username, url, ScanStatus.UNVERIFIED, -4, http_status=st, rationale=f"GitHub sunucu hatası (HTTP {st})")
+        if st in (401, 403):
+            return ScanResult("GitHub", username, url, ScanStatus.ACCESS_DENIED, -3, http_status=st)
+        if st != 200:
+            return ScanResult("GitHub", username, url, ScanStatus.NOT_FOUND, 0, http_status=st)
+        final_path = urllib.parse.urlsplit(r.url).path.strip("/").split("/")[0]
+        if final_path.lower() != username.lower():
+            return ScanResult("GitHub", username, url, ScanStatus.NOT_FOUND, 0, http_status=st, rationale="Profil yerine başka sayfaya yönlendirildi")
+        text = r.text[:PAGE_READ_CAP]
+        login = username
+        m = re.search(r'<meta property="profile:username" content="([^"]+)"', text)
+        if m:
+            login = html.unescape(m.group(1)).strip() or username
+        subject = re.search(r'<meta name="hovercard-subject-tag" content="(user|organization):(\d+)"', text)
+        if not m and not subject:
+            return ScanResult("GitHub", username, url, ScanStatus.SUSPICIOUS, 2, http_status=200,
+                              rationale="HTTP 200 ama profil işaretleri bulunamadı")
+        intel = {}
+        if subject:
+            intel["account_type"] = "Organization" if subject.group(1) == "organization" else "User"
+            intel["github_id"] = int(subject.group(2))
+        name_m = re.search(r'itemprop="name">\s*([^<]+?)\s*<', text)
+        if name_m:
+            intel["name"] = html.unescape(name_m.group(1)).strip()
+        try:
+            intel.update({k: v for k, v in github_deep_intel(login, session, cancel_event, deep=deep).items() if v not in (None, "", [], {})})
+        except Exception:
+            pass
+        disp = intel.get("name") or login
+        why = f"GitHub profil sayfası doğrulandı (ID {intel['github_id']})" if intel.get("github_id") else "GitHub profil sayfası doğrulandı"
+        if intel.get("emails"):
+            why += f", {len(intel['emails'])} e-posta"
+        res = ScanResult("GitHub", login, f"https://github.com/{login}", ScanStatus.CONFIRMED, 3, display_name=disp,
+                         evidence={"id": intel.get("github_id"), "type": intel.get("account_type")}, http_status=200, rationale=why)
+        res.intel = intel
+        return res
+    except requests.exceptions.Timeout:
+        return ScanResult("GitHub", username, url, ScanStatus.TIMEOUT, -2)
+    except requests.exceptions.RequestException:
+        return ScanResult("GitHub", username, url, ScanStatus.NETWORK_ERROR, -2)
+
+
 def check_roblox_bulk(args):
     usernames, session, cancel_event, pacer = args
     session = session or get_thread_session()
@@ -2463,6 +2776,7 @@ def probe_catalog_site(site_meta, username, session=None, cancel_event=None, pac
     status = getattr(r, "status_code", 0)
     raw_resp_text = getattr(r, "text", "")
     r_text = raw_resp_text if isinstance(raw_resp_text, str) else ""
+    _PROBE_TLS.page = (r_text, str(getattr(r, "url", probe_url)))
 
     if status == 429:
         if pacer:
@@ -2793,6 +3107,1381 @@ def get_roblox_deep_intel(username):
 # ===========================================================================
 # PHOTO OSINT & FORENSIC ENGINE (ExifTool-Inspired Pure Python Implementation)
 # ===========================================================================
+
+# ════════════════════════════════════════════════════════════════════════════
+# ── XR Intelligence Engine (v14) ────────────────────────────────────────────
+#    Sherlock + Maigret site databases, self-validating probes, profile intel
+#    extraction, link pivots, avatar correlation and identity profiling.
+# ════════════════════════════════════════════════════════════════════════════
+SITE_DB_DIR = os.path.join(APP_DATA_DIR, "sites")
+SITE_DB_CACHE = os.path.join(SITE_DB_DIR, "external_sites.json.gz")
+SITE_HEALTH_FILE = os.path.join(SITE_DB_DIR, "site_health.json")
+SITE_BUNDLE_NAME = "xr_sites.json.gz"
+SHERLOCK_DB_URL = "https://raw.githubusercontent.com/sherlock-project/sherlock/master/sherlock_project/resources/data.json"
+MAIGRET_DB_URL = "https://raw.githubusercontent.com/soxoj/maigret/main/maigret/resources/data.json"
+EXTERNAL_SOURCES = ("sherlock", "maigret")
+ENGINE_WORKER_OPTIONS = ["8", "16", "24", "32", "48", "64"]
+ENGINE_TIMEOUT_OPTIONS = ["4", "6", "8", "10", "15"]
+MEGA_RANK_LIMIT = 100000
+CATEGORY_OTHER = "Other / Misc"
+HEALTH_TTL = 3 * 86400
+PAGE_READ_CAP = 1_500_000
+
+# Sites behind these protections answer bots with challenge pages: their verdicts are noise.
+_BLOCKING_PROTECTIONS = {"cf_js_challenge", "tls_fingerprint", "js_challenge", "aws_waf_js_challenge",
+                         "ddos_guard_challenge", "login", "cf_firewall", "custom_bot_protection"}
+_NSFW_TAGS = {"porn", "erotic"}
+_TAG_CATEGORIES = (
+    ("Gaming", {"gaming"}),
+    ("Tech / Coding", {"coding", "tech", "hacking", "apps", "llm", "science", "research"}),
+    ("Creative / Media", {"video", "music", "art", "photo", "streaming", "design", "blog", "movies", "anime",
+                          "books", "reading", "3d", "sharing"}),
+    ("Identity / Professional", {"professional", "business", "career", "freelance", "links", "finance", "fintech",
+                                 "crypto", "education"}),
+    ("Social / Community", {"social", "messaging", "dating", "forum", "discussion", "q&a", "lemmy", "mastodon",
+                            "networking", "geosocial"}),
+)
+_PIVOT_EXTRA_TEMPLATES = {
+    "Facebook": ["https://www.facebook.com/{}"],
+    "LinkedIn": ["https://www.linkedin.com/in/{}"],
+    "Twitter (X)": ["https://x.com/{}", "https://twitter.com/{}"],
+    "Instagram": ["https://www.instagram.com/{}"],
+    "TikTok": ["https://www.tiktok.com/@{}"],
+    "YouTube": ["https://www.youtube.com/@{}", "https://www.youtube.com/c/{}", "https://www.youtube.com/user/{}"],
+    "Telegram": ["https://t.me/{}"],
+    "Threads": ["https://www.threads.net/@{}"],
+    "Patreon": ["https://www.patreon.com/{}"],
+    "Ko-fi": ["https://ko-fi.com/{}"],
+}
+_PIVOT_RESERVED = {
+    "login", "signin", "signup", "register", "share", "sharer", "intent", "home", "explore", "search", "about",
+    "help", "settings", "privacy", "terms", "tos", "legal", "hashtag", "watch", "p", "status", "i", "dialog",
+    "channel", "c", "user", "users", "embed", "en", "tr", "ru", "de", "fr", "es", "jobs", "careers", "blog",
+    "pages", "groups", "events", "policies", "accounts", "account", "join", "download", "apps", "app", "static",
+    "assets", "cdn", "api", "oauth", "auth", "logout", "contact", "support", "features", "pricing", "docs",
+    "developers", "developer", "plugins", "discover", "trending", "tags", "tag", "topics", "notifications",
+    "messages", "feed", "new", "popular", "categories", "category", "wiki", "index.php", "profile", "profiles",
+    "intent", "sharearticle", "share.php", "redirect", "go", "out", "l.php", "tr.php", "t", "s", "u",
+}
+_DEFAULT_AVATAR_HINTS = ("default", "placeholder", "no-avatar", "noavatar", "blank", "anonymous", "missing",
+                         "avatar_default", "default_profile", "silhouette", "/static/", "spacer", "gravatar.com/avatar/00000")
+_GENERIC_NAME_WORDS = {"profile", "user", "account", "home", "login", "sign in", "log in", "404", "not found", "error",
+                       "page not found", "welcome", "members", "member", "forum", "forums", "community", "index",
+                       "sign up", "signup", "register", "join", "join now", "create account", "loading", "redirecting",
+                       "just a moment...", "access denied", "attention required!", "untitled", "client challenge",
+                       "security check", "verify you are human", "one moment, please...", "please wait", "dashboard",
+                       "overview", "about", "posts", "timeline", "feed", "settings", "search", "explore"}
+_BRAND_STOP_LABELS = {"www", "m", "mobile", "api", "app", "web", "com", "net", "org", "co", "io", "me", "tv", "ru",
+                      "de", "fr", "uk", "jp", "us", "info", "biz", "xyz", "gg", "to", "cc", "ly", "sh", "fm", "edu",
+                      "gov", "online", "site", "club", "pro", "dev", "page", "blog", "forum", "forums", "community"}
+
+
+def _norm_handle(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def _brand_tokens(host_or_name: str) -> set:
+    """Brand words of a host or platform name: 'osu.ppy.sh' -> {'osu', 'ppy'}, 'Hacker News' -> {'hackernews'}."""
+    raw = str(host_or_name or "").lower()
+    if "." in raw and " " not in raw:
+        parts = [x for x in re.split(r"[.\-]", raw) if x and x not in _BRAND_STOP_LABELS]
+        return {_norm_handle(x) for x in parts if len(_norm_handle(x)) >= 3}
+    tok = _norm_handle(raw)
+    return {tok} if len(tok) >= 3 else set()
+
+
+def _is_brand_handle(handle: str, brands: set) -> bool:
+    """True when a linked handle is just the site's own brand account (footer 'follow us' links)."""
+    h = _norm_handle(handle)
+    if len(h) < 3:
+        return False
+    for b in brands:
+        if h == b or (len(b) >= 4 and (b in h or h.startswith(b[:5]) and len(h) <= len(b) + 4)):
+            return True
+    return False
+
+
+def _host_of_template(url_tpl: str) -> str:
+    """Host of a profile URL template; for subdomain templates ({}.site.com) the parent domain."""
+    try:
+        netloc = urllib.parse.urlsplit(url_tpl.replace("{}", "xrprobe")).netloc.lower()
+    except ValueError:
+        return ""
+    netloc = netloc.split("@")[-1].split(":")[0]
+    if "xrprobe." in netloc:
+        netloc = netloc.split("xrprobe.", 1)[1]
+    return netloc[4:] if netloc.startswith("www.") else netloc
+
+
+def _category_from_tags(tags) -> str:
+    tagset = {str(t).lower() for t in (tags or [])}
+    for category, keys in _TAG_CATEGORIES:
+        if tagset & keys:
+            return category
+    return CATEGORY_OTHER
+
+
+def _maigret_template(tpl: str, site: dict) -> str:
+    """Expands Maigret's {urlMain}/{urlSubpath}/{username} placeholders into a '{}' template ('' if unusable)."""
+    if not tpl:
+        return ""
+    main = str(site.get("urlMain") or "").rstrip("/")
+    sub = str(site.get("urlSubpath") or "")
+    out = tpl.replace("{urlMain}", main).replace("{urlSubpath}", sub).replace("{username}", "\x00")
+    if "{" in out or "}" in out or out.count("\x00") != 1:
+        return ""
+    m = re.match(r"^(https?://)(.*)$", out, re.I)
+    if not m:
+        return ""
+    out = m.group(1) + re.sub(r"/{2,}", "/", m.group(2))
+    return out.replace("\x00", "{}")
+
+
+def _regex_ok(pattern) -> bool:
+    if not pattern:
+        return True
+    try:
+        re.compile(pattern)
+        return True
+    except (re.error, TypeError):
+        return False
+
+
+def convert_sherlock_db(raw: dict) -> dict:
+    """Converts Sherlock's data.json into XR catalog entries (GET-only sites)."""
+    out = {}
+    for name, d in (raw or {}).items():
+        if not isinstance(d, dict) or name.startswith("$"):
+            continue
+        url = d.get("url") or ""
+        if url.count("{}") != 1 or not url.lower().startswith("http"):
+            continue
+        if str(d.get("request_method") or "GET").upper() != "GET" or d.get("request_payload"):
+            continue
+        err_type = d.get("errorType") or "status_code"
+        if isinstance(err_type, list):
+            err_type = "message" if "message" in err_type else (err_type[0] if err_type else "status_code")
+        meta = {
+            "name": name, "url": url, "source": "sherlock", "main": d.get("urlMain") or "",
+            "check_type": err_type if err_type in ("status_code", "message", "response_url") else "status_code",
+            "category": CATEGORY_OTHER, "tags": [],
+        }
+        if d.get("urlProbe") and str(d["urlProbe"]).count("{}") == 1:
+            meta["probe_url"] = d["urlProbe"]
+        if d.get("regexCheck") and _regex_ok(d["regexCheck"]):
+            meta["regex"] = d["regexCheck"]
+        msg = d.get("errorMsg")
+        if msg:
+            meta["absence_strings"] = [msg] if isinstance(msg, str) else [m for m in msg if isinstance(m, str) and m]
+        if d.get("errorCode") is not None:
+            meta["error_code"] = d["errorCode"]
+        if d.get("errorUrl"):
+            meta["error_url"] = d["errorUrl"]
+        if isinstance(d.get("headers"), dict):
+            meta["headers"] = {str(k): str(v) for k, v in d["headers"].items()}
+        if d.get("isNSFW"):
+            meta["nsfw"] = True
+        if d.get("username_claimed"):
+            meta["tc"] = str(d["username_claimed"])
+        if meta["check_type"] == "message" and not meta.get("absence_strings"):
+            meta["check_type"] = "status_code"
+        out[name] = meta
+    return out
+
+
+def convert_maigret_db(raw: dict) -> dict:
+    """Converts Maigret's data.json (sites + engines) into XR catalog entries.
+    Disabled, bot-protected, POST-only and non-username sites are skipped."""
+    engines = (raw or {}).get("engines") or {}
+    out = {}
+    for name, d in ((raw or {}).get("sites") or {}).items():
+        if not isinstance(d, dict) or d.get("disabled"):
+            continue
+        merged = {}
+        eng_name = d.get("engine")
+        if eng_name and isinstance(engines.get(eng_name), dict):
+            merged.update(engines[eng_name].get("site") or {})
+        merged.update(d)
+        if set(merged.get("protection") or []) & _BLOCKING_PROTECTIONS:
+            continue
+        if str(merged.get("requestMethod") or "GET").upper() != "GET" or merged.get("requestPayload") or merged.get("requestHeadOnly"):
+            continue
+        if merged.get("type") and merged.get("type") != "username":
+            continue
+        url = _maigret_template(merged.get("url") or "", merged)
+        if not url:
+            continue
+        tags = [str(t).lower() for t in (merged.get("tags") or [])]
+        check = merged.get("checkType") or "status_code"
+        meta = {
+            "name": name, "url": url, "source": "maigret", "main": merged.get("urlMain") or "",
+            "check_type": check if check in ("status_code", "message", "response_url") else "status_code",
+            "category": _category_from_tags(tags), "tags": tags,
+        }
+        probe = _maigret_template(merged.get("urlProbe") or "", merged)
+        if probe:
+            meta["probe_url"] = probe
+        if merged.get("regexCheck") and _regex_ok(merged["regexCheck"]):
+            meta["regex"] = merged["regexCheck"]
+        absence = [s for s in (merged.get("absenceStrs") or []) if isinstance(s, str) and s]
+        presence = [s for s in (merged.get("presenseStrs") or []) if isinstance(s, str) and s]
+        if absence:
+            meta["absence_strings"] = absence
+        if presence:
+            meta["presence_any"] = presence
+        if isinstance(merged.get("errors"), dict) and merged["errors"]:
+            meta["error_markers"] = {str(k): str(v) for k, v in merged["errors"].items() if k}
+        if merged.get("ignore403"):
+            meta["ignore403"] = True
+        if isinstance(merged.get("headers"), dict):
+            meta["headers"] = {str(k): str(v) for k, v in merged["headers"].items()}
+        if merged.get("alexaRank"):
+            try:
+                meta["rank"] = int(merged["alexaRank"])
+            except (TypeError, ValueError):
+                pass
+        if merged.get("errorUrl"):
+            eu = _maigret_template(merged["errorUrl"], merged) or merged["errorUrl"]
+            meta["error_url"] = eu
+        if set(tags) & _NSFW_TAGS:
+            meta["nsfw"] = True
+        if merged.get("usernameClaimed"):
+            meta["tc"] = str(merged["usernameClaimed"])
+        if merged.get("usernameUnclaimed"):
+            meta["tu"] = str(merged["usernameUnclaimed"])
+        if meta["check_type"] == "message" and not (absence or presence):
+            meta["check_type"] = "status_code"
+        out[name] = meta
+    return out
+
+
+def merge_external_sites(sherlock_sites: dict, maigret_sites: dict, builtin: dict) -> dict:
+    """Merges both databases, dropping sites the hand-tuned built-in catalog already covers (by host).
+    Sherlock rules win on overlap; Maigret contributes tags, rank and category to them."""
+    builtin_hosts = {_host_of_template(m.get("url", "")) for m in builtin.values()}
+    builtin_names = {n.lower() for n in builtin}
+    merged, by_host = {}, {}
+    for name, meta in sherlock_sites.items():
+        host = _host_of_template(meta["url"])
+        if not host or host in builtin_hosts or name.lower() in builtin_names:
+            continue
+        merged[name] = meta
+        by_host.setdefault(host, name)
+    for name, meta in maigret_sites.items():
+        host = _host_of_template(meta["url"])
+        if not host or host in builtin_hosts or name.lower() in builtin_names:
+            continue
+        twin = by_host.get(host)
+        if twin and merged[twin]["source"] == "sherlock":
+            sm = merged[twin]
+            if meta.get("tags") and not sm.get("tags"):
+                sm["tags"] = meta["tags"]
+                sm["category"] = meta["category"]
+            if meta.get("rank") and not sm.get("rank"):
+                sm["rank"] = meta["rank"]
+            if meta.get("tu") and not sm.get("tu"):
+                sm["tu"] = meta["tu"]
+            if meta.get("error_markers") and not sm.get("error_markers"):
+                sm["error_markers"] = meta["error_markers"]
+            continue
+        key = name if name not in merged else f"{name} ({host})"
+        merged[key] = dict(meta, name=key)
+        by_host.setdefault(host, key)
+    return merged
+
+
+def _pack_sites(sites: dict) -> str:
+    return base64.b64encode(zlib.compress(json.dumps(sites, separators=(",", ":"), ensure_ascii=False).encode("utf-8"), 9)).decode("ascii")
+
+
+def _unpack_sites(blob: str) -> dict:
+    if not blob:
+        return {}
+    try:
+        return json.loads(zlib.decompress(base64.b64decode(blob)).decode("utf-8"))
+    except (ValueError, zlib.error, TypeError):
+        return {}
+
+
+class SiteRegistry:
+    """Single source of truth for every probe-able site: the hand-tuned built-in catalog,
+    an embedded calibrated Sherlock/Maigret snapshot and the optional synced full databases.
+    Also keeps a persistent per-site health record (canary verdicts, calibration results)."""
+
+    def __init__(self, builtin: dict):
+        self.builtin = builtin
+        self._ext = {}
+        self._health = {}
+        self._lock = threading.RLock()
+        self._health_dirty = False
+        self._bundle_bad = set()
+        self.bundle_date = ""
+        self.synced_at = 0.0
+        self.loaded = False
+
+    # ── loading / persistence ───────────────────────────────────────────────
+    def ensure_loaded(self):
+        with self._lock:
+            if self.loaded:
+                return
+            ext = _unpack_sites(globals().get("EMBEDDED_SITE_SNAPSHOT", ""))
+            bundle = self._read_cache(self._bundle_path())
+            if bundle:
+                ext.update(bundle.get("sites") or {})
+                self._bundle_bad = set(bundle.get("bad") or [])
+                self.bundle_date = str(bundle.get("calibrated") or "")
+            cached = self._read_cache()
+            if cached:
+                ext.update(cached.get("sites") or {})
+                self.synced_at = float(cached.get("synced_at") or 0)
+            for name in list(ext):
+                if name in self.builtin:
+                    ext.pop(name)
+            self._ext = ext
+            self._health = self._read_json(SITE_HEALTH_FILE)
+            self.loaded = True
+
+    @staticmethod
+    def _read_json(path) -> dict:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    @staticmethod
+    def _bundle_path() -> str:
+        """Calibrated full site list shipped next to the script / inside the exe (optional)."""
+        bases = [getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))]
+        for base in bases:
+            for rel in (SITE_BUNDLE_NAME, os.path.join("assets", SITE_BUNDLE_NAME)):
+                path = os.path.join(base, rel) if base else ""
+                if path and os.path.isfile(path):
+                    return path
+        return ""
+
+    @staticmethod
+    def _read_cache(path: str = None) -> dict:
+        path = SITE_DB_CACHE if path is None else path
+        if not path:
+            return {}
+        try:
+            import gzip
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError, EOFError):
+            return {}
+
+    def save_health(self):
+        with self._lock:
+            if not self._health_dirty:
+                return
+            snapshot = dict(self._health)
+            self._health_dirty = False
+        try:
+            os.makedirs(SITE_DB_DIR, exist_ok=True)
+            tmp = SITE_HEALTH_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(snapshot, f, separators=(",", ":"))
+            os.replace(tmp, SITE_HEALTH_FILE)
+        except OSError:
+            pass
+
+    def health_get(self, name: str) -> dict:
+        with self._lock:
+            return dict(self._health.get(name) or {})
+
+    def health_set(self, name: str, **values):
+        with self._lock:
+            rec = self._health.setdefault(name, {})
+            rec.update(values)
+            rec["t"] = time.time()
+            self._health_dirty = True
+
+    def is_broken(self, name: str) -> bool:
+        rec = self.health_get(name)
+        if rec.get("calib") in ("pass", "fail") and time.time() - rec.get("t", 0) < 14 * 86400:
+            return rec["calib"] == "fail"
+        return name in self._bundle_bad
+
+    # ── sync from upstream ──────────────────────────────────────────────────
+    def sync(self, session=None, progress=None) -> Tuple[int, int, int]:
+        """Downloads the latest Sherlock + Maigret databases, converts and caches them.
+        Returns (sherlock_count, maigret_count, merged_count). Raises RuntimeError with a readable message."""
+        session = session or get_thread_session()
+        raw = {}
+        for label, url in (("Sherlock", SHERLOCK_DB_URL), ("Maigret", MAIGRET_DB_URL)):
+            if progress:
+                progress(f"{label}…")
+            try:
+                r = session.get(url, timeout=60, headers={"User-Agent": "XR-Osint-SiteSync/14"})
+                r.raise_for_status()
+                raw[label] = r.json()
+            except (requests.exceptions.RequestException, ValueError) as e:
+                raise RuntimeError(f"{label} database could not be downloaded: {e}") from e
+        sher = convert_sherlock_db(raw["Sherlock"])
+        maig = convert_maigret_db(raw["Maigret"])
+        merged = merge_external_sites(sher, maig, self.builtin)
+        if len(merged) < 100:
+            raise RuntimeError("Downloaded databases look incomplete; the previous site list was kept.")
+        payload = {"synced_at": time.time(), "sites": merged}
+        try:
+            import gzip
+            os.makedirs(SITE_DB_DIR, exist_ok=True)
+            tmp = SITE_DB_CACHE + ".tmp"
+            with gzip.open(tmp, "wt", encoding="utf-8") as f:
+                json.dump(payload, f, separators=(",", ":"), ensure_ascii=False)
+            os.replace(tmp, SITE_DB_CACHE)
+        except OSError as e:
+            raise RuntimeError(f"Site cache could not be written: {e}") from e
+        with self._lock:
+            self.loaded = False
+        self.ensure_loaded()
+        return len(sher), len(maig), len(merged)
+
+    # ── queries ─────────────────────────────────────────────────────────────
+    def get(self, name: str) -> Optional[dict]:
+        self.ensure_loaded()
+        return self.builtin.get(name) or self._ext.get(name)
+
+    def external_count(self, source=None) -> int:
+        self.ensure_loaded()
+        if not source:
+            return len(self._ext)
+        return sum(1 for m in self._ext.values() if m.get("source") == source)
+
+    def tier(self, tier: str, include_nsfw=False, skip_broken=True) -> List[str]:
+        """Site names for a scan tier: builtin | sherlock | mega | max."""
+        self.ensure_loaded()
+        names = list(self.builtin.keys())
+        if tier == "builtin":
+            return names
+        ext = []
+        for name, m in self._ext.items():
+            if m.get("nsfw") and not include_nsfw:
+                continue
+            if skip_broken and self.is_broken(name):
+                continue
+            src = m.get("source")
+            if tier == "sherlock" and src != "sherlock":
+                continue
+            if tier == "mega" and src == "maigret" and not (m.get("rank") and m["rank"] <= MEGA_RANK_LIMIT):
+                continue
+            ext.append((m.get("rank") or 10 ** 9, name))
+        ext.sort()
+        return names + [n for _, n in ext]
+
+    def all_meta(self):
+        self.ensure_loaded()
+        out = dict(self._ext)
+        out.update(self.builtin)
+        return out
+
+
+SITE_REGISTRY = SiteRegistry(OSINT_SITE_CATALOG)
+_PROBE_TLS = threading.local()  # last page seen by probe_catalog_site in this thread (for intel extraction)
+
+
+# ── HTTP helpers ────────────────────────────────────────────────────────────
+def _read_capped(resp, cap: int = PAGE_READ_CAP, deadline: float = 15.0) -> str:
+    """Reads at most `cap` bytes (or for at most `deadline` seconds) of a streamed response and decodes it leniently.
+    The deadline stops slow-drip servers from pinning a worker: requests' timeout only bounds each read."""
+    chunks, total = [], 0
+    stop_at = time.monotonic() + deadline
+    try:
+        for chunk in resp.iter_content(65536):
+            if not chunk:
+                continue
+            chunks.append(chunk)
+            total += len(chunk)
+            if total >= cap or time.monotonic() > stop_at:
+                break
+    except (requests.exceptions.RequestException, OSError):
+        pass
+    finally:
+        resp.close()
+    raw = b"".join(chunks)
+    enc = (resp.encoding or "").lower()
+    if not enc or enc == "iso-8859-1":
+        enc = "utf-8"
+    try:
+        return raw.decode(enc, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
+
+
+def _site_headers(meta: dict) -> dict:
+    headers = {
+        "User-Agent": random.choice(USER_AGENTS),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if isinstance(meta.get("headers"), dict):
+        headers.update(meta["headers"])
+    return headers
+
+
+def _fill_template(tpl: str, value: str) -> str:
+    return tpl.replace("{}", value) if "{}" in tpl else tpl
+
+
+def _fetch_site(meta: dict, username: str, session, timeout: float):
+    """GETs the probe URL of a site for a username. Returns (status, final_url, text)."""
+    enc = urllib.parse.quote(username, safe="")
+    url = _fill_template(meta.get("probe_url") or meta["url"], enc)
+    allow = meta.get("check_type") != "response_url"
+    r = session.get(url, headers=_site_headers(meta), timeout=timeout, allow_redirects=allow, stream=True)
+    status = r.status_code
+    final_url = str(r.url)
+    return status, final_url, _read_capped(r, deadline=max(4.0, timeout * 2))
+
+
+def _page_title(text: str) -> str:
+    m = re.search(r"<title[^>]*>(.*?)</title>", text[:300000] if text else "", re.I | re.S)
+    return re.sub(r"\s+", " ", html.unescape(m.group(1))).strip() if m else ""
+
+
+def classify_external_response(meta: dict, username: str, status: int, final_url: str, text: str) -> Tuple[str, str]:
+    """Applies a Sherlock/Maigret rule to a response.
+    Returns (verdict, why) where verdict is found | nf | blocked | ratelimit | unknown."""
+    if status == 429:
+        return "ratelimit", "HTTP 429"
+    for needle, label in (meta.get("error_markers") or {}).items():
+        if needle and needle in text:
+            return "blocked", label
+    if status >= 500:
+        return "unknown", f"HTTP {status}"
+    if status in (401, 403) and not meta.get("ignore403"):
+        return "blocked", f"HTTP {status}"
+    check = meta.get("check_type", "status_code")
+    ok = 200 <= status < 300 or (status == 403 and meta.get("ignore403"))
+    if check == "status_code":
+        codes = meta.get("error_code")
+        if codes is not None:
+            codes = codes if isinstance(codes, list) else [codes]
+            if status in codes:
+                return "nf", f"HTTP {status}"
+        return ("found", f"HTTP {status}") if 200 <= status < 300 else ("nf", f"HTTP {status}")
+    if check == "response_url":
+        if meta.get("error_url"):
+            err_url = _fill_template(meta["error_url"], urllib.parse.quote(username, safe=""))
+            if final_url.rstrip("/") == err_url.rstrip("/"):
+                return "nf", "redirected to the error URL"
+        return ("found", f"HTTP {status} without redirect") if 200 <= status < 300 else ("nf", f"HTTP {status} (redirect)")
+    for needle in meta.get("absence_strings") or []:
+        if needle and needle in text:
+            return "nf", f"absence marker '{needle[:60]}'"
+    presence = meta.get("presence_any")
+    if presence and not any(p in text for p in presence if p):
+        return "nf", "no presence marker"
+    if status == 404 or status == 410:
+        return "nf", f"HTTP {status}"
+    if ok:
+        return "found", "no absence marker" + (", presence marker matched" if presence else "")
+    return "unknown", f"HTTP {status}"
+
+
+_EXT_CANARY = {}
+
+
+def _random_handle(meta: dict) -> str:
+    for _ in range(4):
+        cand = "xr" + "".join(random.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=random.choice((8, 10, 12))))
+        rx = meta.get("regex")
+        try:
+            if not rx or re.fullmatch(rx, cand):
+                return cand
+        except re.error:
+            return cand
+    return meta.get("tu") or "noonewouldeverusethis7"
+
+
+def external_canary(meta: dict, session, timeout: float) -> dict:
+    """Runs the site rule against a random handle that cannot exist.
+    verdict 'nf' means the rule discriminates (a positive result can be trusted)."""
+    name = meta.get("name", "?")
+    lock = get_site_canary_lock("ext:" + name)
+    with lock:
+        cached = _EXT_CANARY.get(name)
+        if cached and time.time() - cached["t"] < 86400:
+            return cached
+        rec = SITE_REGISTRY.health_get(name)
+        if rec.get("canary") in ("nf", "found") and time.time() - rec.get("t", 0) < HEALTH_TTL:
+            res = {"verdict": rec["canary"], "t": time.time(), "title": rec.get("ctitle", ""), "user": rec.get("cuser", ""),
+                   "desc": rec.get("cdesc", "")}
+            _EXT_CANARY[name] = res
+            return res
+        handle = _random_handle(meta)
+        res = {"verdict": "error", "t": time.time(), "title": "", "user": handle, "desc": ""}
+        try:
+            status, final_url, text = _fetch_site(meta, handle, session, timeout)
+            verdict, _why = classify_external_response(meta, handle, status, final_url, text)
+            res["verdict"] = verdict
+            res["title"] = normalize_title_for_comparison(_page_title(text), handle)
+            res["desc"] = _meta_description(text)
+        except requests.exceptions.RequestException:
+            pass
+        if res["verdict"] in ("nf", "found"):
+            _EXT_CANARY[name] = res
+            SITE_REGISTRY.health_set(name, canary=res["verdict"], ctitle=res["title"][:120], cuser=handle,
+                                     cdesc=res["desc"][:200])
+        return res
+
+
+def _meta_description(text: str) -> str:
+    m = re.search(r"<meta\s+[^>]*(?:name|property)=[\"'](?:og:description|description)[\"'][^>]*>", text[:300000] if text else "", re.I)
+    if not m:
+        return ""
+    c = re.search(r"content=[\"']([^\"']*)[\"']", m.group(0), re.I)
+    return html.unescape(c.group(1)).strip() if c else ""
+
+
+def probe_external_site(meta: dict, username: str, session=None, cancel_event=None, pacer=None, timeout=6.0) -> ScanResult:
+    """Probes a Sherlock/Maigret site and validates every positive with a canary handle.
+    Confidence ladder: rule + canary disproven -> Confirmed; rule only / title match -> Suspicious;
+    rule that also 'finds' random handles -> discarded as soft-404."""
+    name = meta.get("name", "Unknown")
+    if meta.get("lowercase"):
+        username = username.lower()
+    enc = urllib.parse.quote(username, safe="")
+    profile_url = _fill_template(meta.get("url", ""), enc)
+    rx = meta.get("regex")
+    if rx:
+        try:
+            if not re.fullmatch(rx, username):
+                return ScanResult(name, username, profile_url, ScanStatus.INVALID_SYNTAX, 0, source=meta.get("source", ""))
+        except re.error:
+            pass
+    if cancel_event and cancel_event.is_set():
+        return ScanResult(name, username, profile_url, ScanStatus.CANCELLED, 0)
+    if pacer and not pacer.wait_turn(name, cancel_event):
+        return ScanResult(name, username, profile_url, ScanStatus.RATE_LIMITED, -1)
+    session = session or get_thread_session()
+    try:
+        status, final_url, text = _fetch_site(meta, username, session, timeout)
+    except requests.exceptions.ProxyError:
+        return ScanResult(name, username, profile_url, ScanStatus.CONNECTION_ERROR, -2)
+    except requests.exceptions.Timeout:
+        return ScanResult(name, username, profile_url, ScanStatus.TIMEOUT, -2)
+    except (requests.exceptions.SSLError, requests.exceptions.ConnectionError):
+        return ScanResult(name, username, profile_url, ScanStatus.CONNECTION_ERROR, -2)
+    except Exception:
+        return ScanResult(name, username, profile_url, ScanStatus.NETWORK_ERROR, -2)
+
+    src = meta.get("source", "")
+    verdict, why = classify_external_response(meta, username, status, final_url, text)
+    if verdict == "ratelimit":
+        if pacer:
+            pacer.register_rate_limit(name)
+        return ScanResult(name, username, profile_url, ScanStatus.RATE_LIMITED, -1, http_status=status, rationale=why, source=src)
+    if verdict == "blocked":
+        return ScanResult(name, username, profile_url, ScanStatus.ACCESS_DENIED, -3, http_status=status, rationale=why, source=src)
+    if verdict == "unknown":
+        return ScanResult(name, username, profile_url, ScanStatus.UNVERIFIED, -4, http_status=status, rationale=why, source=src)
+    if verdict == "nf":
+        return ScanResult(name, username, profile_url, ScanStatus.NOT_FOUND, 0, http_status=status, rationale=why, source=src)
+
+    if pacer:
+        pacer.register_success(name)
+    intel = extract_profile_intel(text, final_url, username)
+    canary = external_canary(meta, session, timeout)
+    if canary.get("desc") and intel.get("bio") == canary["desc"]:
+        intel.pop("bio", None)  # site-wide description, not a bio
+    title = intel.get("title", "")
+    title_hit = is_username_in_title(username, title) or is_username_in_title(username, intel.get("og_title", ""))
+    distinct_title = normalize_title_for_comparison(title, username) != canary.get("title", "")
+    redirected_away = (meta.get("check_type") != "response_url" and username.lower() not in final_url.lower()
+                       and enc.lower() not in final_url.lower())
+    cv = canary.get("verdict")
+    if cv == "nf":
+        state, score = ScanStatus.CONFIRMED, 3
+        rationale = f"{why}; rule verified: random handle '{canary.get('user')}' is reported missing"
+        if redirected_away and not title_hit:
+            state, score = ScanStatus.SUSPICIOUS, 2
+            rationale += "; final URL no longer contains the username"
+    elif cv == "found":
+        if title_hit and distinct_title:
+            state, score = ScanStatus.SUSPICIOUS, 2
+            rationale = f"{why}; site also answers random handles, but the page title names the user"
+        else:
+            return ScanResult(name, username, profile_url, ScanStatus.NOT_FOUND, 0, http_status=status, source=src,
+                              rationale="soft-404: the site reports random handles as existing, result discarded")
+    else:
+        if not title_hit:
+            return ScanResult(name, username, profile_url, ScanStatus.UNVERIFIED, -4, http_status=status, source=src,
+                              rationale=f"{why}; canary check unavailable, the rule could not be verified")
+        state, score = ScanStatus.SUSPICIOUS, 2
+        rationale = f"{why}; canary check unavailable, but the page title names the user"
+    intel["confidence_pct"] = _confidence_pct(score, title_hit, cv == "nf", bool(intel.get("name")), redirected_away)
+    res = ScanResult(name, username, profile_url, state, score, display_name=_intel_display_name(intel, username, name),
+                     http_status=status, rationale=rationale, source=src)
+    res.intel = intel
+    return res
+
+
+def _confidence_pct(score: int, title_hit: bool, canary_ok: bool, has_name: bool, redirected: bool) -> int:
+    pct = {3: 78, 2: 52}.get(score, 0)
+    pct += 10 if canary_ok else 0
+    pct += 7 if title_hit else 0
+    pct += 4 if has_name else 0
+    pct -= 12 if redirected else 0
+    return max(5, min(99, pct))
+
+
+# ── Profile intel extraction ────────────────────────────────────────────────
+_META_TAG_RE = re.compile(r"<meta\s+[^>]*>", re.I)
+_ATTR_RE = re.compile(r"([a-zA-Z_:.\-]+)\s*=\s*(\"([^\"]*)\"|'([^']*)')", re.S)
+_LDJSON_RE = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", re.I | re.S)
+_HREF_RE = re.compile(r"href=[\"'](https?://[^\"'\s<>]{6,300})[\"']", re.I)
+_CANON_RE = re.compile(r"<link\s+[^>]*rel=[\"']canonical[\"'][^>]*>", re.I)
+_MICRODATA_RE = re.compile(r"<(?:li|span|div|a|p|dd|td)\b([^>]*?\bitemprop=[\"'](homeLocation|address|addressLocality|worksFor|jobTitle|additionalName|url)[\"'][^>]*)>(.{0,700}?)</(?:li|span|div|a|p|dd|td)>", re.I | re.S)
+_JSON_INTEL_KEYS = {
+    "name": ("name", "full_name", "fullname", "display_name", "displayName", "realname", "real_name", "nickname", "title"),
+    "bio": ("bio", "about", "description", "summary", "about_me", "aboutMe", "tagline", "status"),
+    "location": ("location", "city", "country", "loc", "region"),
+    "avatar": ("avatar_url", "avatar", "avatarUrl", "profile_image_url", "image", "picture", "photo", "avatarfull",
+               "profile_image", "icon_img", "thumbnail"),
+    "website": ("blog", "website", "url_website", "homepage", "site", "personal_url"),
+    "company": ("company", "organization", "employer"),
+    "followers": ("followers", "followers_count", "follower_count", "followersCount", "subscribers", "subscriber_count"),
+    "created": ("created_at", "created", "createdAt", "join_date", "joined", "registered", "date_joined", "creation_date"),
+    "email_public": ("public_email",),
+}
+
+
+def _parse_attrs(tag: str) -> dict:
+    out = {}
+    for m in _ATTR_RE.finditer(tag):
+        out[m.group(1).lower()] = m.group(3) if m.group(3) is not None else (m.group(4) or "")
+    return out
+
+
+def _clean_text(value, limit=300) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    s = re.sub(r"<[^>]+>", " ", html.unescape(str(value)))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:limit - 1] + "…" if len(s) > limit else s
+
+
+def _intel_from_json(obj, depth=0) -> dict:
+    """Pulls common profile fields from a JSON API answer (GitHub, DockerHub, HN, Keybase…)."""
+    found = {}
+    if depth > 3:
+        return found
+    if isinstance(obj, list):
+        for item in obj[:3]:
+            sub = _intel_from_json(item, depth + 1)
+            for k, v in sub.items():
+                found.setdefault(k, v)
+        return found
+    if not isinstance(obj, dict):
+        return found
+    for field_name, keys in _JSON_INTEL_KEYS.items():
+        for k in keys:
+            v = obj.get(k)
+            if v in (None, "", [], {}):
+                continue
+            if field_name == "followers":
+                if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()):
+                    found.setdefault(field_name, int(v))
+                break
+            if field_name == "avatar" and isinstance(v, dict):
+                v = v.get("url") or v.get("href") or ""
+            if field_name == "created" and isinstance(v, (int, float)) and v > 10 ** 8:
+                try:
+                    v = datetime.datetime.fromtimestamp(v / 1000 if v > 10 ** 11 else v, datetime.timezone.utc).strftime("%Y-%m-%d")
+                except (OverflowError, OSError, ValueError):
+                    pass
+            text = _clean_text(v, 300)
+            if text:
+                found.setdefault(field_name, text)
+                break
+    for nested in ("user", "data", "profile", "them", "basics", "result", "account"):
+        if isinstance(obj.get(nested), (dict, list)):
+            sub = _intel_from_json(obj[nested], depth + 1)
+            for k, v in sub.items():
+                found.setdefault(k, v)
+    return found
+
+
+def _walk_ldjson(node, sink: dict, depth=0):
+    if depth > 6 or node is None:
+        return
+    if isinstance(node, list):
+        for item in node[:20]:
+            _walk_ldjson(item, sink, depth + 1)
+        return
+    if not isinstance(node, dict):
+        return
+    types = node.get("@type")
+    types = [types] if isinstance(types, str) else (types or [])
+    if any(t in ("Person", "ProfilePage", "Organization") for t in types if isinstance(t, str)):
+        if node.get("name"):
+            sink.setdefault("name", _clean_text(node["name"], 120))
+        if node.get("alternateName"):
+            sink.setdefault("alias", _clean_text(node["alternateName"], 120))
+        if node.get("description"):
+            sink.setdefault("bio", _clean_text(node["description"], 300))
+        img = node.get("image")
+        if isinstance(img, dict):
+            img = img.get("url") or img.get("contentUrl")
+        if isinstance(img, list):
+            img = img[0] if img else ""
+        if isinstance(img, str) and img:
+            sink.setdefault("avatar", img)
+        for loc_key in ("address", "homeLocation", "workLocation"):
+            loc = node.get(loc_key)
+            if isinstance(loc, dict):
+                loc = loc.get("name") or ", ".join(str(loc.get(k)) for k in ("addressLocality", "addressRegion", "addressCountry") if loc.get(k))
+            if isinstance(loc, str) and loc.strip():
+                sink.setdefault("location", _clean_text(loc, 120))
+                break
+        same = node.get("sameAs")
+        if isinstance(same, str):
+            same = [same]
+        if isinstance(same, list):
+            sink.setdefault("same_as", [])
+            sink["same_as"].extend(s for s in same if isinstance(s, str) and s.startswith("http"))
+        for stat in (node.get("interactionStatistic") or []) if isinstance(node.get("interactionStatistic"), list) else [node.get("interactionStatistic")]:
+            if isinstance(stat, dict) and "Follow" in str(stat.get("interactionType", "")):
+                try:
+                    sink.setdefault("followers", int(stat.get("userInteractionCount")))
+                except (TypeError, ValueError):
+                    pass
+        if node.get("jobTitle"):
+            sink.setdefault("job", _clean_text(node["jobTitle"], 120))
+        works = node.get("worksFor")
+        if isinstance(works, dict) and works.get("name"):
+            sink.setdefault("company", _clean_text(works["name"], 120))
+        for date_key in ("dateCreated", "foundingDate", "birthDate"):
+            if node.get(date_key):
+                sink.setdefault("created" if date_key != "birthDate" else "birth", _clean_text(node[date_key], 40))
+    for key in ("mainEntity", "author", "@graph", "about"):
+        if key in node:
+            _walk_ldjson(node[key], sink, depth + 1)
+
+
+def extract_profile_intel(text: str, url: str, username: str) -> dict:
+    """Maigret-style profile intel from a profile page or API answer: name, bio, avatar, location,
+    followers, creation date, JSON-LD identity data and links to other accounts."""
+    intel = {}
+    if not text:
+        return intel
+    head = text[:700000]
+    stripped = head.lstrip()
+    if stripped[:1] in "{[":
+        try:
+            intel.update(_intel_from_json(json.loads(stripped)))
+        except ValueError:
+            pass
+    else:
+        metas = {}
+        for m in _META_TAG_RE.finditer(head[:400000]):
+            attrs = _parse_attrs(m.group(0))
+            key = (attrs.get("property") or attrs.get("name") or attrs.get("itemprop") or "").lower()
+            content = attrs.get("content")
+            if key and content and key not in metas:
+                metas[key] = html.unescape(content).strip()
+        title = _page_title(head)
+        if title:
+            intel["title"] = title[:200]
+        og_title = metas.get("og:title") or metas.get("twitter:title")
+        if og_title:
+            intel["og_title"] = _clean_text(og_title, 200)
+        bio = metas.get("og:description") or metas.get("description") or metas.get("twitter:description")
+        if bio:
+            intel["bio"] = _clean_text(bio, 300)
+        avatar = metas.get("og:image") or metas.get("twitter:image") or metas.get("twitter:image:src") or metas.get("image")
+        if avatar:
+            intel["avatar"] = avatar
+        if metas.get("profile:username"):
+            intel["alias"] = _clean_text(metas["profile:username"], 80)
+        if metas.get("profile:first_name") or metas.get("profile:last_name"):
+            intel["name"] = _clean_text(f"{metas.get('profile:first_name', '')} {metas.get('profile:last_name', '')}", 120)
+        cm = _CANON_RE.search(head[:200000])
+        if cm:
+            href = _parse_attrs(cm.group(0)).get("href")
+            if href:
+                intel["canonical"] = urllib.parse.urljoin(url, html.unescape(href))
+        ld = {}
+        for block in _LDJSON_RE.findall(head)[:6]:
+            if len(block) > 250000:
+                continue
+            try:
+                _walk_ldjson(json.loads(block.strip()), ld)
+            except ValueError:
+                continue
+        for k, v in ld.items():
+            if k == "bio" or k not in intel:
+                intel[k] = v
+        # schema.org microdata (GitHub, GitLab, many forums): itemprop="homeLocation" etc.
+        for m in _MICRODATA_RE.finditer(head[:500000]):
+            tag_attrs, prop, inner = m.group(1), m.group(2).lower(), m.group(3)
+            key = {"homelocation": "location", "address": "location", "addresslocality": "location", "worksfor": "company",
+                   "jobtitle": "job", "additionalname": "alias", "url": "website"}.get(prop)
+            if not key or intel.get(key):
+                continue
+            if key == "website":
+                hm = re.search(r"href=[\"'](https?://[^\"']+)[\"']", tag_attrs + inner, re.I)
+                value = html.unescape(hm.group(1)) if hm else ""
+                if value and _strip_www(urllib.parse.urlsplit(value).netloc.lower()) == _strip_www(urllib.parse.urlsplit(url).netloc.lower()):
+                    value = ""
+            else:
+                aria = re.search(r"aria-label=[\"'][^\"':]*:\s*([^\"']+)[\"']", tag_attrs, re.I)
+                value = _clean_text(aria.group(1) if aria else inner, 120)
+            if value:
+                intel[key] = value
+        if not intel.get("name") and username:
+            # "handle (Real Name) · Site" / "Real Name (@handle)" title patterns
+            for candidate in (title, og_title or ""):
+                m = re.match(r"^\s*@?" + re.escape(username) + r"\s*\(([^()@]{2,60})\)", candidate, re.I)
+                m = m or re.match(r"^\s*([^()@|·]{2,60}?)\s*\(@?" + re.escape(username) + r"\)", candidate, re.I)
+                if m and m.group(1).strip().lower() != username.lower():
+                    intel["name"] = _clean_text(m.group(1), 80)
+                    break
+        links = []
+        for href in _HREF_RE.findall(head):
+            links.append(html.unescape(href))
+        intel["_hrefs"] = links[:400]
+    if intel.get("avatar"):
+        intel["avatar"] = urllib.parse.urljoin(url, str(intel["avatar"]))
+    intel["links"] = _collect_pivot_links(intel.pop("_hrefs", []) + list(intel.get("same_as") or []), url, username)
+    intel.pop("same_as", None)
+    loc = str(intel.get("location") or "")
+    if loc.startswith("http"):
+        tail = urllib.parse.urlsplit(loc).path.rstrip("/").rsplit("/", 1)[-1]
+        intel["location"] = urllib.parse.unquote(tail).replace("_", " ")[:60] if tail else ""
+    if intel.get("website") and not str(intel["website"]).startswith("http"):
+        intel["website"] = "http://" + str(intel["website"])
+    return {k: v for k, v in intel.items() if v not in (None, "", [], {})}
+
+
+def _intel_display_name(intel: dict, username: str, platform: str = "") -> str:
+    brands = _brand_tokens(platform) | {_norm_handle(platform)} if platform else set()
+    for key in ("name", "og_title", "title"):
+        val = intel.get(key)
+        if not val:
+            continue
+        val = str(val)
+        for sep in (" - ", " | ", " · ", " • ", " — ", " / ", " on "):
+            if sep in val:
+                val = val.split(sep)[0].strip()
+                break
+        low = val.lower().strip()
+        if not low or low in _GENERIC_NAME_WORDS or any(w in low for w in ("404", "not found", "sign in", "log in", "error")):
+            continue
+        poss = re.match(r"^(.{2,60}?)['\u2019]s\s+[\w .-]{2,30}$", val)  # "torvalds's Pastebin", "Ana's Profile"
+        if poss:
+            val = poss.group(1).strip()
+            low = val.lower()
+        norm = _norm_handle(val)
+        if not norm or norm in brands or norm == _norm_handle(username):
+            continue
+        return val[:40] + ("…" if len(val) > 40 else "")
+    return ""
+
+
+# ── Link pivots (other accounts referenced on a profile) ────────────────────
+class _PivotMatcher:
+    """Reverse-maps a URL to (site, username) using every known profile URL template."""
+
+    def __init__(self):
+        self._by_host = None
+        self._lock = threading.Lock()
+
+    def _build(self):
+        by_host = {}
+
+        def add(site, tpl):
+            if tpl.count("{}") != 1:
+                return
+            try:
+                parts = urllib.parse.urlsplit(tpl.replace("{}", "\x00"))
+            except ValueError:
+                return
+            netloc = parts.netloc.lower()
+            netloc = netloc[4:] if netloc.startswith("www.") else netloc
+            if "\x00" in netloc:
+                suffix = netloc.split("\x00", 1)[1]
+                host_key = suffix.lstrip(".")
+                rx = re.compile(r"^(?:www\.)?(?P<u>[a-z0-9][a-z0-9\-_]{0,62})" + re.escape(suffix) + r"$", re.I)
+                by_host.setdefault(host_key, []).append((site, "sub", rx))
+                return
+            if "\x00" not in parts.path or parts.query:
+                return
+            path_rx = "^" + re.escape(parts.path).replace(re.escape("\x00"), r"(?P<u>[^/?#]+)") + r"/?$"
+            by_host.setdefault(netloc, []).append((site, "path", re.compile(path_rx, re.I)))
+
+        for site, meta in SITE_REGISTRY.builtin.items():
+            add(site, meta.get("url", ""))
+        for site, tpls in _PIVOT_EXTRA_TEMPLATES.items():
+            for tpl in tpls:
+                add(site, tpl)
+        for site, meta in SITE_REGISTRY.all_meta().items():
+            if meta.get("source") == "sherlock" or (meta.get("rank") and meta["rank"] <= 20000):
+                add(site, meta.get("url", ""))
+        return by_host
+
+    def match(self, url: str):
+        with self._lock:
+            if self._by_host is None:
+                self._by_host = self._build()
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError:
+            return None
+        netloc = parts.netloc.lower().split(":")[0]
+        bare = netloc[4:] if netloc.startswith("www.") else netloc
+        for site, kind, rx in self._by_host.get(bare, []):
+            if kind == "path":
+                m = rx.match(parts.path or "/")
+                if m:
+                    user = urllib.parse.unquote(m.group("u")).lstrip("@")
+                    if user and user.lower() not in _PIVOT_RESERVED and len(user) <= 64:
+                        return site, user
+        host_parts = bare.split(".")
+        for i in range(1, len(host_parts) - 1):
+            suffix = ".".join(host_parts[i:])
+            for site, kind, rx in self._by_host.get(suffix, []):
+                if kind == "sub":
+                    m = rx.match(bare)
+                    if m and (parts.path in ("", "/")) and m.group("u").lower() not in ("www", "api", "blog", "help", "support", "status", "mail", "docs", "shop"):
+                        return site, m.group("u")
+        return None
+
+
+PIVOT_MATCHER = _PivotMatcher()
+
+
+def _strip_www(host: str) -> str:
+    host = host.split(":")[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def _collect_pivot_links(urls, page_url: str, username: str) -> list:
+    """Profile links that point to accounts on other platforms (deduplicated, max 25)."""
+    try:
+        page_host = _strip_www(urllib.parse.urlsplit(page_url).netloc.lower())
+    except ValueError:
+        page_host = ""
+    page_brands = _brand_tokens(page_host)
+    out, seen = [], set()
+    for link in urls:
+        if not isinstance(link, str) or not link.startswith("http"):
+            continue
+        hit = PIVOT_MATCHER.match(link)
+        if not hit:
+            continue
+        site, user = hit
+        try:
+            link_host = _strip_www(urllib.parse.urlsplit(link).netloc.lower())
+        except ValueError:
+            continue
+        if page_host and link_host == page_host:
+            continue
+        if _norm_handle(user) != _norm_handle(username) and (
+                _is_brand_handle(user, page_brands) or _is_brand_handle(user, _brand_tokens(link_host) | _brand_tokens(site))):
+            continue
+        key = (site.lower(), user.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"site": site, "username": user, "url": link.split("#")[0]})
+        if len(out) >= 25:
+            break
+    return out
+
+
+def collect_pivots(results, scanned: set) -> Tuple[list, list]:
+    """From found profiles' links returns (probe_targets, new_usernames).
+    probe_targets: (site, username, from_platform) on probe-able sites not scanned yet.
+    new_usernames: handles different from every scanned one, ranked by how often they appear."""
+    targets, counter, seen = [], {}, set()
+    scanned_users = {u.lower() for (_s, u) in scanned}
+    for r in results:
+        if not isinstance(r, ScanResult) or get_conf_score(r) <= 0:
+            continue
+        for link in (r.intel or {}).get("links", []):
+            site, user = link["site"], link["username"]
+            key = (site, user.lower())
+            if key in scanned or key in seen:
+                continue
+            seen.add(key)
+            if SITE_REGISTRY.get(site):
+                targets.append((site, user, r.platform))
+            if user.lower() not in scanned_users and re.fullmatch(r"[A-Za-z0-9._\-]{2,40}", user):
+                counter.setdefault(user, set()).add(r.platform)
+    new_users = [u for u in counter if len(counter[u]) >= 2 or _handles_related(u, scanned_users)]
+    new_users.sort(key=lambda u: (-len(counter[u]), u.lower()))
+    return targets, new_users
+
+
+def _handles_related(handle: str, known: set) -> bool:
+    """A linked handle that shares its core with an already scanned one ('chris' -> 'chriscoyne', 'jdoe' -> 'j.doe')."""
+    h = _norm_handle(handle)
+    if len(h) < 3:
+        return False
+    for k in known:
+        kn = _norm_handle(k)
+        if len(kn) < 3:
+            continue
+        if kn in h or h in kn or difflib.SequenceMatcher(None, h, kn).ratio() >= 0.75:
+            return True
+    return False
+
+
+# ── Avatar correlation ──────────────────────────────────────────────────────
+def _avatar_fingerprint(session, url: str, timeout: float = 6.0):
+    """(dhash, ahash) of a remote avatar, or None for missing / flat / default images."""
+    low = url.lower()
+    if any(h in low for h in _DEFAULT_AVATAR_HINTS) or low.endswith(".svg"):
+        return None
+    try:
+        r = session.get(url, headers={"User-Agent": random.choice(USER_AGENTS), "Accept": "image/*"}, timeout=timeout, stream=True)
+        if r.status_code != 200 or not str(r.headers.get("Content-Type", "image")).startswith("image"):
+            r.close()
+            return None
+        data = b"".join(_iter_capped(r, 700_000))
+    except requests.exceptions.RequestException:
+        return None
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im) if hasattr(ImageOps, "exif_transpose") else im
+            if im.width < 24 or im.height < 24:
+                return None
+            gray = im.convert("L").resize((64, 64))
+            px = list(gray.getdata())
+            mean = sum(px) / len(px)
+            var = sum((p - mean) ** 2 for p in px) / len(px)
+            if var < 90:  # flat colour placeholder
+                return None
+            return compute_image_dhash(im.convert("RGB")), compute_image_ahash(im)
+    except Exception:
+        return None
+
+
+def _iter_capped(resp, cap):
+    total = 0
+    try:
+        for chunk in resp.iter_content(65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            yield chunk
+            if total >= cap:
+                break
+    finally:
+        resp.close()
+
+
+def compute_image_ahash(img, hash_size: int = 8) -> int:
+    small = img.convert("L").resize((hash_size, hash_size), Image.Resampling.LANCZOS)
+    px = list(small.getdata())
+    mean = sum(px) / len(px)
+    val = 0
+    for p in px:
+        val = (val << 1) | int(p >= mean)
+    return val
+
+
+def correlate_avatars(results, cancel_event=None, max_items=60, workers=8) -> list:
+    """Downloads found profiles' avatars and clusters identical pictures across platforms.
+    Marks matching results as correlated and returns clusters [[(platform, username), …], …]."""
+    items = []
+    for r in results:
+        if isinstance(r, ScanResult) and get_conf_score(r) > 0 and (r.intel or {}).get("avatar"):
+            items.append(r)
+    items = items[:max_items]
+    if len(items) < 2:
+        return []
+    prints = {}
+
+    def work(res):
+        if cancel_event and cancel_event.is_set():
+            return res, None
+        try:
+            return res, _avatar_fingerprint(get_thread_session(), res.intel["avatar"])
+        except Exception:
+            return res, None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        for res, fp in ex.map(work, items):
+            if fp:
+                prints[id(res)] = (res, fp)
+    entries = list(prints.values())
+    parent = list(range(len(entries)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(entries)):
+        for j in range(i + 1, len(entries)):
+            (ri, (di, ai)), (rj, (dj, aj)) = entries[i], entries[j]
+            if ri.platform == rj.platform:
+                continue
+            if compute_hamming_distance(di, dj) <= 6 and compute_hamming_distance(ai, aj) <= 10:
+                parent[find(i)] = find(j)
+    groups = {}
+    for i, (res, _fp) in enumerate(entries):
+        groups.setdefault(find(i), []).append(res)
+    clusters = []
+    for members in groups.values():
+        if len({m.platform for m in members}) < 2:
+            continue
+        cid = len(clusters) + 1
+        for m in members:
+            m.is_correlated = True
+            m.intel["avatar_cluster"] = cid
+            m.intel["avatar_match"] = sorted({o.platform for o in members if o is not m})
+        clusters.append([(m.platform, m.username) for m in members])
+    return clusters
+
+
+# ── Identity profile ────────────────────────────────────────────────────────
+def build_identity_profile(results, avatar_clusters=None) -> dict:
+    """Aggregates every found account into one identity view (names, places, bios, links, avatars)."""
+    found = [r for r in results if get_conf_score(r) > 0]
+    names, locations, usernames, categories = {}, {}, {}, {}
+    bios, websites, created, links = [], [], [], []
+    emails, ssh_keys = {}, {}
+    for r in found:
+        usernames[r[1]] = usernames.get(r[1], 0) + 1
+        meta = SITE_REGISTRY.get(r[0]) or {}
+        cat = meta.get("category") or CATEGORY_OTHER
+        categories[cat] = categories.get(cat, 0) + 1
+        if not isinstance(r, ScanResult):
+            continue
+        intel = r.intel or {}
+        nm = _intel_display_name({"name": intel.get("name") or r.display_name}, r.username, r.platform)
+        if nm:
+            names.setdefault(nm, set()).add(r.platform)
+        if intel.get("location"):
+            locations.setdefault(intel["location"], set()).add(r.platform)
+        if intel.get("bio") and intel["bio"] not in [b for b, _ in bios]:
+            bios.append((intel["bio"], r.platform))
+        if intel.get("website") and intel["website"] not in websites:
+            websites.append(intel["website"])
+        if intel.get("created") and (intel["created"], r.platform) not in created:
+            created.append((intel["created"], r.platform))
+        for link in intel.get("links", []):
+            links.append(dict(link, source=r.platform))
+        for e in intel.get("emails") or []:
+            if isinstance(e, dict) and e.get("email"):
+                emails.setdefault(e["email"], {"noreply": e.get("noreply", False), "src": set()})["src"].add(
+                    f"{r.platform}: {', '.join(e.get('sources', [])[:3])}" if e.get("sources") else r.platform)
+        if intel.get("email_public") and intel["email_public"] not in emails:
+            emails[intel["email_public"]] = {"noreply": False, "src": {r.platform}}
+        for k in intel.get("ssh_keys") or []:
+            ssh_keys.setdefault(k["fp"], (k["type"], r.platform))
+    confirmed = sum(1 for r in found if get_conf_score(r) >= 3)
+    return {
+        "accounts": len(found),
+        "confirmed": confirmed,
+        "suspicious": len(found) - confirmed,
+        "names": sorted(((n, sorted(p)) for n, p in names.items()), key=lambda x: -len(x[1])),
+        "locations": sorted(((n, sorted(p)) for n, p in locations.items()), key=lambda x: -len(x[1])),
+        "usernames": sorted(usernames.items(), key=lambda x: -x[1]),
+        "categories": sorted(categories.items(), key=lambda x: -x[1]),
+        "bios": bios[:10],
+        "websites": websites[:15],
+        "created": sorted(created)[:15],
+        "links": links[:60],
+        "avatar_clusters": avatar_clusters or [],
+        "emails": sorted(((m, sorted(v["src"])) for m, v in emails.items()), key=lambda x: (x[0].endswith("noreply.github.com"), x[0]))[:20],
+        "ssh_keys": [(fp, t, src) for fp, (t, src) in ssh_keys.items()][:10],
+    }
+
+
+def probe_site_any(site, username, session=None, cancel_event=None, pacer=None, timeout=6.0, want_intel=True):
+    """Probes any registry site (built-in or external) and attaches profile intel to positives."""
+    meta = SITE_REGISTRY.get(site) if isinstance(site, str) else site
+    if not meta:
+        return ScanResult(str(site), username, "", ScanStatus.NOT_FOUND, 0)
+    if meta.get("source") in EXTERNAL_SOURCES:
+        return probe_external_site(meta, username, session, cancel_event, pacer, timeout)
+    _PROBE_TLS.page = None
+    res = probe_catalog_site(meta, username, session, cancel_event, pacer, timeout)
+    if want_intel and isinstance(res, ScanResult) and res.status in (ScanStatus.CONFIRMED, ScanStatus.SUSPICIOUS):
+        page = getattr(_PROBE_TLS, "page", None)
+        if page and page[0]:
+            try:
+                res.intel = extract_profile_intel(page[0], page[1], res.username)
+            except Exception:
+                res.intel = {}
+            res.intel["confidence_pct"] = 90 if res.status == ScanStatus.CONFIRMED else 55
+            better = _intel_display_name({"name": res.intel.get("name")}, res.username, res.platform) if res.intel.get("name") else ""
+            if better and (not res.display_name or res.display_name.lower().lstrip("@") == res.username.lower()):
+                res.display_name = better
+            elif not res.display_name:
+                res.display_name = _intel_display_name(res.intel, res.username, res.platform)
+    _PROBE_TLS.page = None
+    return res
+
+
+class HostLimiter:
+    """Caps concurrent requests per host so wide scans stay fast without hammering one server."""
+
+    def __init__(self, per_host: int = 2):
+        self.per_host = per_host
+        self._sems = {}
+        self._lock = threading.Lock()
+
+    def slot(self, site_name: str):
+        meta = SITE_REGISTRY.get(site_name) or {}
+        host = _host_of_template(meta.get("probe_url") or meta.get("url") or site_name) or site_name
+        with self._lock:
+            sem = self._sems.get(host)
+            if sem is None:
+                sem = self._sems[host] = threading.Semaphore(self.per_host)
+        return sem
+
+
+def calibrate_sites(names, progress=None, cancel_event=None, workers=32, timeout=8.0) -> Tuple[int, int]:
+    """Sherlock-style self test: claimed handle must be found, a random handle must be missing.
+    Stores pass/fail in the health file; failing sites are skipped by default. Returns (passed, failed)."""
+    targets = []
+    for n in names:
+        meta = SITE_REGISTRY.get(n)
+        if meta and meta.get("source") in EXTERNAL_SOURCES and meta.get("tc"):
+            targets.append(meta)
+    passed = failed = 0
+    done = 0
+
+    def check(meta):
+        if cancel_event and cancel_event.is_set():
+            return meta, None
+        sess = get_thread_session()
+        try:
+            st, fu, tx = _fetch_site(meta, meta["tc"], sess, timeout)
+            v_claimed, _ = classify_external_response(meta, meta["tc"], st, fu, tx)
+            handle = _random_handle(meta)
+            st2, fu2, tx2 = _fetch_site(meta, handle, sess, timeout)
+            v_random, _ = classify_external_response(meta, handle, st2, fu2, tx2)
+        except requests.exceptions.RequestException:
+            return meta, None
+        return meta, (v_claimed == "found" and v_random == "nf", v_random)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        for meta, outcome in ex.map(check, targets):
+            done += 1
+            if outcome is not None:
+                ok, v_random = outcome
+                SITE_REGISTRY.health_set(meta["name"], calib="pass" if ok else "fail")
+                if v_random in ("nf", "found"):
+                    SITE_REGISTRY.health_set(meta["name"], canary=v_random)
+                passed += ok
+                failed += (not ok)
+            if progress and (done % 25 == 0 or done == len(targets)):
+                progress(done, len(targets), passed, failed)
+    SITE_REGISTRY.save_health()
+    return passed, failed
+
 
 IJG_LUMA_REF = [
     16, 11, 10, 16, 24, 40, 51, 61,
@@ -3748,6 +5437,8 @@ class ForensicReport:
         self.error_status = None
         self.table_rows = []
         self.forensic_narrative = []
+        self.ela_image = None
+        self.ela_stats = {}
 
     def to_dict(self):
         return {
@@ -3828,6 +5519,379 @@ def detect_structural_format(raw_bytes: bytes, fext: str) -> str:
     if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
         return "webp"
     return {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}.get(fext, "")
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# ── Photo Deep Intel (v14): perceptual hashes, ELA, embedded strings,
+#    device fingerprint, sun position, timezone and Plus Code checks ─────────
+# ════════════════════════════════════════════════════════════════════════════
+_NOISE_URL_HOSTS = ("ns.adobe.com", "www.w3.org", "purl.org", "iptc.org", "www.iptc.org", "cipa.jp", "schemas.",
+                    "ns.google.com", "ns.useplus.org", "www.npes.org", "www.aiim.org", "www.color.org", "www.apple.com/DTDs",
+                    "ns.microsoft.com", "xmlns.com", "creativecommons.org/ns", "www.adobe.com/products", "c2pa.org/specifications",
+                    "www.metadataworkinggroup.com", "cv.iptc.org", "rs.tdwg.org", "prismstandard.org", "ns.exiftool.org")
+_EDITOR_SIGNATURES = (
+    "Adobe Photoshop", "Photoshop Express", "Lightroom", "Adobe Firefly", "GIMP", "Paint.NET", "Snapseed", "Picsart", "PicsArt",
+    "Canva", "Meitu", "FaceApp", "Remini", "Facetune", "VSCO", "Pixlr", "Affinity Photo", "Luminar", "Capture One",
+    "darktable", "RawTherapee", "Krita", "Inkscape", "Microsoft Photos", "Windows Photo Editor", "Google Photos", "Instagram",
+    "WhatsApp", "Telegram", "CapCut", "Lensa", "Prisma", "Midjourney", "Stable Diffusion", "DALL-E", "DALL·E", "ComfyUI",
+    "NovelAI", "Leonardo.Ai", "ImageMagick", "libvips", "Skia", "PhotoScape", "Photopea", "Fotor", "BeFunky", "ACDSee",
+    "Picasa", "iPhoto", "Apple Photos", "Samsung Gallery", "Xiaomi Gallery", "Huawei Gallery", "Topaz", "Gemini", "ChatGPT",
+)
+_STR_URL_RE = re.compile(rb"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]{6,200}")
+_STR_EMAIL_RE = re.compile(rb"\b[A-Za-z0-9._%+\-]{2,64}@[A-Za-z0-9.\-]{2,120}\.[A-Za-z]{2,12}\b")
+_STR_WINPATH_RE = re.compile(rb"\b[A-Za-z]:\\\\?(?:[^\\/:*?\"<>|\r\n\x00]{1,80}\\\\?){1,12}[^\\/:*?\"<>|\r\n\x00]{0,80}")
+_STR_UNIXPATH_RE = re.compile(rb"/(?:Users|home|private/var/mobile|storage/emulated/\d+|sdcard|var/mobile)/[A-Za-z0-9 ._\-/]{2,160}")
+_STR_UUID_RE = re.compile(rb"(?:xmp\.(?:did|iid)|uuid|adobe:docid:photoshop)[:/][A-Za-z0-9\-:]{8,64}", re.I)
+_WIN16_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n\x00]{1,80}\\){1,12}[^\\/:*?\"<>|\r\n\x00]{0,80}")
+
+
+def compute_image_phash(img, hash_size: int = 8, highfreq: int = 4) -> int:
+    """64-bit DCT perceptual hash (pHash): robust against resizing, recompression and light edits."""
+    n = hash_size * highfreq
+    gray = img.convert("L").resize((n, n), Image.Resampling.LANCZOS)
+    px = list(gray.getdata())
+    rows = [px[i * n:(i + 1) * n] for i in range(n)]
+    cos_table = [[math.cos(math.pi * (2 * x + 1) * u / (2 * n)) for x in range(n)] for u in range(hash_size)]
+    # separable DCT-II: rows first (only the low frequencies we keep), then columns
+    row_dct = [[sum(r[x] * cos_table[u][x] for x in range(n)) for u in range(hash_size)] for r in rows]
+    coeffs = []
+    for v in range(hash_size):
+        for u in range(hash_size):
+            coeffs.append(sum(row_dct[y][u] * cos_table[v][y] for y in range(n)))
+    ac = coeffs[1:]
+    median = sorted(ac)[len(ac) // 2]
+    val = 0
+    for c in coeffs:
+        val = (val << 1) | int(c > median)
+    return val
+
+
+def dominant_colors(img, count: int = 5) -> List[Tuple[str, float]]:
+    """Most common colours (median-cut on a thumbnail) as (#hex, percent)."""
+    small = img.convert("RGB")
+    small.thumbnail((160, 160))
+    quant = small.quantize(colors=count, method=Image.Quantize.MEDIANCUT)
+    palette = quant.getpalette() or []
+    counts = sorted(quant.getcolors() or [], reverse=True)
+    total = sum(c for c, _ in counts) or 1
+    out = []
+    for c, idx in counts[:count]:
+        r, g, b = palette[idx * 3: idx * 3 + 3]
+        out.append((f"#{r:02x}{g:02x}{b:02x}", 100.0 * c / total))
+    return out
+
+
+def error_level_analysis(img, quality: int = 90):
+    """Error Level Analysis: re-saves the image as JPEG and measures how much each region changes.
+    Regions edited after the last save often show a different error level. Returns (heatmap, stats)."""
+    from PIL import ImageChops
+    src = img.convert("RGB")
+    if max(src.size) > 1600:
+        src = src.copy()
+        src.thumbnail((1600, 1600))
+    buf = io.BytesIO()
+    src.save(buf, "JPEG", quality=quality)
+    buf.seek(0)
+    with Image.open(buf) as resaved:
+        diff = ImageChops.difference(src, resaved.convert("RGB"))
+    gray = diff.convert("L")
+    hist = gray.histogram()
+    total = sum(hist) or 1
+    mean = sum(i * h for i, h in enumerate(hist)) / total
+    max_val = max((i for i, h in enumerate(hist) if h), default=0)
+    acc, p99 = 0, 0
+    for i, h in enumerate(hist):
+        acc += h
+        if acc >= total * 0.99:
+            p99 = i
+            break
+    hot_thr = max(12, int(mean * 3 + 6))
+    hot = sum(hist[hot_thr:]) / total
+    # block-level consistency: coefficient of variation of 32x32 block means
+    bw = max(1, gray.width // 32)
+    bh = max(1, gray.height // 32)
+    blocks = gray.resize((bw, bh), Image.Resampling.BOX)
+    bvals = list(blocks.getdata())
+    bmean = sum(bvals) / max(1, len(bvals))
+    bstd = (sum((v - bmean) ** 2 for v in bvals) / max(1, len(bvals))) ** 0.5
+    cov = bstd / bmean if bmean > 0.01 else 0.0
+    scale = 255.0 / max(1, p99 or max_val or 1)
+    heat = gray.point(lambda v: min(255, int(v * scale)))
+    stats = {"mean": round(mean, 2), "max": max_val, "p99": p99, "hot_ratio": round(hot * 100, 2),
+             "block_cov": round(cov, 2), "quality": quality}
+    return heat, stats
+
+
+def extract_forensic_strings(raw: bytes) -> dict:
+    """Readable traces inside the file: URLs, e-mail addresses, file system paths (often with a
+    Windows/macOS user name), document IDs and editing software signatures."""
+    chunks = raw[:6 * 1024 * 1024]
+    if len(raw) > 6 * 1024 * 1024:
+        chunks += b"\n" + raw[-2 * 1024 * 1024:]
+    out = {"urls": [], "emails": [], "paths": [], "user_names": [], "doc_ids": [], "software": []}
+
+    def add(key, value, limit=25):
+        value = value.strip().strip("\x00").strip()
+        if value and value not in out[key] and len(out[key]) < limit:
+            out[key].append(value)
+
+    for m in _STR_URL_RE.finditer(chunks):
+        u = m.group(0).decode("latin-1").rstrip(".,;)'\"]")
+        if not any(h in u for h in _NOISE_URL_HOSTS):
+            add("urls", u)
+    for m in _STR_EMAIL_RE.finditer(chunks):
+        e = m.group(0).decode("latin-1")
+        if not e.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+            add("emails", e)
+    paths = [m.group(0).decode("latin-1") for m in _STR_WINPATH_RE.finditer(chunks)]
+    paths += [m.group(0).decode("latin-1") for m in _STR_UNIXPATH_RE.finditer(chunks)]
+    try:
+        text16 = chunks[:3 * 1024 * 1024].decode("utf-16-le", errors="ignore")
+        paths += [m.group(0) for m in _WIN16_PATH_RE.finditer(text16)]
+    except Exception:
+        pass
+    for p in paths:
+        p = p.rstrip(". ")
+        if len(p) < 6:
+            continue
+        add("paths", p)
+        um = re.search(r"(?:\\|/)(?:Users|home|Documents and Settings)(?:\\|/)([^\\/]{1,40})", p, re.I)
+        if um and um.group(1).lower() not in ("public", "default", "all users", "shared", "admin"):
+            add("user_names", um.group(1))
+    for m in _STR_UUID_RE.finditer(chunks):
+        add("doc_ids", m.group(0).decode("latin-1"), limit=12)
+    low = chunks.lower()
+    for sig in _EDITOR_SIGNATURES:
+        if sig.lower().encode("latin-1", "ignore") in low:
+            add("software", sig)
+    return out
+
+
+def solar_position(lat: float, lon: float, when_utc: "datetime.datetime") -> Tuple[float, float]:
+    """Sun elevation and azimuth in degrees (NOAA algorithm, accurate to ~0.5° for 1950-2050)."""
+    jd = when_utc.timestamp() / 86400.0 + 2440587.5
+    t = (jd - 2451545.0) / 36525.0
+    l0 = (280.46646 + t * (36000.76983 + t * 0.0003032)) % 360
+    m = 357.52911 + t * (35999.05029 - 0.0001537 * t)
+    e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+    mr = math.radians(m)
+    c = (math.sin(mr) * (1.914602 - t * (0.004817 + 0.000014 * t)) + math.sin(2 * mr) * (0.019993 - 0.000101 * t)
+         + math.sin(3 * mr) * 0.000289)
+    true_long = l0 + c
+    omega = 125.04 - 1934.136 * t
+    app_long = true_long - 0.00569 - 0.00478 * math.sin(math.radians(omega))
+    eps0 = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60
+    eps = eps0 + 0.00256 * math.cos(math.radians(omega))
+    decl = math.degrees(math.asin(math.sin(math.radians(eps)) * math.sin(math.radians(app_long))))
+    y = math.tan(math.radians(eps / 2)) ** 2
+    l0r = math.radians(l0)
+    eq_time = 4 * math.degrees(y * math.sin(2 * l0r) - 2 * e * math.sin(mr) + 4 * e * y * math.sin(mr) * math.cos(2 * l0r)
+                               - 0.5 * y * y * math.sin(4 * l0r) - 1.25 * e * e * math.sin(2 * mr))
+    minutes = when_utc.hour * 60 + when_utc.minute + when_utc.second / 60
+    true_solar = (minutes + eq_time + 4 * lon) % 1440
+    hour_angle = true_solar / 4 - 180 if true_solar / 4 >= 0 else true_solar / 4 + 180
+    lat_r, decl_r, ha_r = math.radians(lat), math.radians(decl), math.radians(hour_angle)
+    cos_zen = math.sin(lat_r) * math.sin(decl_r) + math.cos(lat_r) * math.cos(decl_r) * math.cos(ha_r)
+    zenith = math.degrees(math.acos(max(-1.0, min(1.0, cos_zen))))
+    elevation = 90 - zenith
+    az_den = math.cos(lat_r) * math.sin(math.radians(zenith))
+    if abs(az_den) > 1e-6:
+        az_cos = ((math.sin(lat_r) * math.cos(math.radians(zenith))) - math.sin(decl_r)) / az_den
+        az = math.degrees(math.acos(max(-1.0, min(1.0, az_cos))))
+        azimuth = (az + 180) % 360 if hour_angle > 0 else (540 - az) % 360
+    else:
+        azimuth = 180.0 if lat > 0 else 0.0
+    return round(elevation, 1), round(azimuth, 1)
+
+
+def plus_code(lat: float, lon: float, length: int = 10) -> str:
+    """Open Location Code (Google Plus Code) for a coordinate, e.g. 8FVC9G8F+6X."""
+    alphabet = "23456789CFGHJMPQRVWX"
+    lat = min(max(lat, -90.0), 90.0 - 1e-9) + 90
+    lon = ((lon + 180) % 360)
+    code = ""
+    lat_val, lon_val = int(lat * 8000), int(lon * 8000)
+    digits = []
+    for _ in range(5):
+        digits.append((lat_val % 20, lon_val % 20))
+        lat_val //= 20
+        lon_val //= 20
+    for la, lo in reversed(digits):
+        code += alphabet[la] + alphabet[lo]
+    code = code[:length]
+    return code[:8] + "+" + code[8:]
+
+
+def _parse_exif_dt(value: str):
+    if not value:
+        return None
+    s = str(value).strip().replace("\x00", "")
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(s[:19], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_offset(value: str):
+    m = re.match(r"^\s*([+-])(\d{1,2}):?(\d{2})\s*$", str(value or ""))
+    if not m:
+        return None
+    mins = int(m.group(2)) * 60 + int(m.group(3))
+    return datetime.timedelta(minutes=mins if m.group(1) == "+" else -mins)
+
+
+def photo_deep_intel(report, raw_bytes: bytes, narrative: list) -> None:
+    """Adds v14 deep-intel rows (HASH, COLOR, ELA, STRINGS, DEVICE, SUN, GEO) to a ForensicReport."""
+    rows = report.table_rows
+    img = None
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+        img.load()
+    except Exception:
+        img = None
+
+    rows.append(("HASH", "SHA-1", "SHA-1", hashlib.sha1(raw_bytes).hexdigest()))
+    if img is not None:
+        try:
+            rgb = img.convert("RGB")
+            report.file_info["phash"] = f"{compute_image_phash(rgb):016x}"
+            report.file_info["dhash"] = f"{compute_image_dhash(rgb):016x}"
+            report.file_info["ahash"] = f"{compute_image_ahash(rgb):016x}"
+            rows.append(("HASH", "PERCEPTUAL", "pHash (DCT)", report.file_info["phash"]))
+            rows.append(("HASH", "PERCEPTUAL", "dHash (gradient)", report.file_info["dhash"]))
+            rows.append(("HASH", "PERCEPTUAL", "aHash (average)", report.file_info["ahash"]))
+            colors = dominant_colors(rgb)
+            if colors:
+                rows.append(("COLOR", "PALETTE", "Dominant Colours", "  ".join(f"{h} {p:.0f}%" for h, p in colors)))
+                report.file_info["palette"] = colors
+            gray_px = list(rgb.convert("L").resize((96, 96)).getdata())
+            mean_l = sum(gray_px) / len(gray_px)
+            rows.append(("COLOR", "LIGHT", "Mean Luminance", f"{mean_l:.0f} / 255 ({'dark / night' if mean_l < 60 else 'bright' if mean_l > 180 else 'normal'})"))
+        except Exception:
+            pass
+        try:
+            heat, stats = error_level_analysis(img)
+            report.ela_image = heat
+            report.ela_stats = stats
+            verdict = "uniform"
+            if stats["block_cov"] > 1.25 and stats["hot_ratio"] > 1.5:
+                verdict = "uneven: some regions recompress very differently (possible local edit / paste)"
+            elif stats["block_cov"] > 0.9:
+                verdict = "moderately uneven (text, sharp edges or local edits)"
+            rows.append(("ELA", f"Q{stats['quality']}", "Error Level (mean / p99 / max)", f"{stats['mean']} / {stats['p99']} / {stats['max']}"))
+            rows.append(("ELA", f"Q{stats['quality']}", "Hot Pixel Ratio", f"{stats['hot_ratio']}%"))
+            rows.append(("ELA", f"Q{stats['quality']}", "Block Consistency", f"CoV {stats['block_cov']} → {verdict}"))
+            if verdict.startswith("uneven"):
+                narrative.append(f"🧪 ELA: error levels are uneven across the image (CoV {stats['block_cov']}, hot {stats['hot_ratio']}%). "
+                                 "Inspect the ELA heatmap for bright patches that do not follow edges (heuristic, not proof).")
+        except Exception:
+            pass
+
+    try:
+        traces = extract_forensic_strings(raw_bytes)
+        labels = (("urls", "Embedded URL"), ("emails", "E-mail Address"), ("paths", "File System Path"),
+                  ("user_names", "OS User Name (from path)"), ("doc_ids", "Document / Instance ID"), ("software", "Software Signature"))
+        for key, label in labels:
+            for val in traces[key][:12]:
+                rows.append(("STRINGS", "RAW", label, val))
+        report.file_info["strings"] = traces
+        if traces["user_names"] or traces["emails"]:
+            who = ", ".join(traces["user_names"][:3] + traces["emails"][:3])
+            narrative.insert(0, f"🔎 Identity trace inside the file bytes: {who} (paths / addresses left by the editing computer).")
+        if traces["software"]:
+            narrative.append("🛠️ Software signatures in the file: " + ", ".join(traces["software"][:8]))
+    except Exception:
+        pass
+
+    tags = report.exif_tags or {}
+    fp_fields = (("Make", "Make"), ("Model", "Model"), ("BodySerialNumber", "Body Serial"), ("CameraSerialNumber", "Camera Serial"),
+                 ("SerialNumber", "Serial"), ("LensMake", "Lens Make"), ("LensModel", "Lens Model"),
+                 ("LensSerialNumber", "Lens Serial"), ("CameraOwnerName", "Owner"), ("OwnerName", "Owner"),
+                 ("Artist", "Artist"), ("Copyright", "Copyright"), ("Software", "Software"), ("HostComputer", "Host Computer"),
+                 ("ImageUniqueID", "Image Unique ID"))
+    device = []
+    for key, label in fp_fields:
+        val = tags.get(key)
+        if val not in (None, "", b""):
+            sval = PhotoOSINTPanel._sanitize_val(val) if "PhotoOSINTPanel" in globals() else str(val)
+            if sval and sval.strip("\x00 ") and (label, sval) not in device:
+                device.append((label, sval))
+    for label, sval in device:
+        rows.append(("DEVICE", "FINGERPRINT", label, sval))
+    if device:
+        report.file_info["device_fingerprint"] = device
+        fl = tags.get("FocalLength")
+        fl35 = tags.get("FocalLengthIn35mmFilm")
+        if fl and fl35:
+            try:
+                crop = float(fl35) / float(PhotoOSINTPanel._to_float(fl))
+                if crop > 0:
+                    sensor = ("small phone / compact sensor" if crop > 4.5 else "phone main camera / 1-inch class" if crop > 2.2
+                              else "APS-C / Micro Four Thirds" if crop > 1.2 else "full frame")
+                    rows.append(("DEVICE", "OPTICS", "Crop Factor (35 mm eq.)", f"{crop:.2f}× ({sensor})"))
+            except (TypeError, ValueError, ZeroDivisionError):
+                pass
+
+    geo = report.gps_data or {}
+    lat, lon = geo.get("latitude"), geo.get("longitude")
+    if lat is not None and lon is not None:
+        try:
+            code = plus_code(float(lat), float(lon))
+            rows.append(("GEO", "OLC", "Plus Code", code))
+            geo.setdefault("map_links", {})["plus_code"] = f"https://plus.codes/{code}"
+        except (TypeError, ValueError):
+            pass
+        local_dt = _parse_exif_dt(tags.get("DateTimeOriginal") or tags.get("DateTimeDigitized") or tags.get("DateTime"))
+        offset = _parse_offset(tags.get("OffsetTimeOriginal") or tags.get("OffsetTime"))
+        utc_dt = None
+        utc_basis = ""
+        if geo.get("atomic_utc"):
+            utc_dt = _parse_exif_dt(str(geo["atomic_utc"]).replace(" UTC", ""))
+            utc_basis = "GPS clock"
+        if utc_dt is None and local_dt is not None:
+            if offset is None:
+                offset = datetime.timedelta(hours=round(float(lon) / 15.0))
+                utc_basis = "camera clock + longitude time zone (estimated)"
+            else:
+                utc_basis = "camera clock + EXIF offset"
+            utc_dt = local_dt - offset
+        if utc_dt is not None:
+            try:
+                elev, azim = solar_position(float(lat), float(lon), utc_dt.replace(tzinfo=datetime.timezone.utc))
+                phase = ("night" if elev < -6 else "twilight" if elev < 0 else "golden hour" if elev < 8 else "daylight")
+                rows.append(("SUN", "NOAA", "Sun Elevation / Azimuth", f"{elev}° / {azim}° → {phase} ({utc_basis})"))
+                report.file_info["sun"] = {"elevation": elev, "azimuth": azim, "phase": phase}
+                if img is not None and phase == "night":
+                    try:
+                        lum = sum(img.convert("L").resize((64, 64)).getdata()) / 4096
+                        if lum > 150:
+                            narrative.append(f"🌙 Sun check: the sun was {elev}° below the horizon at the recorded time/place, "
+                                             f"but the photo is bright (mean {lum:.0f}). Time, place or lighting may not match (heuristic).")
+                    except Exception:
+                        pass
+            except (TypeError, ValueError, OverflowError):
+                pass
+        if tags.get("OffsetTimeOriginal") or tags.get("OffsetTime"):
+            try:
+                exif_off = _parse_offset(tags.get("OffsetTimeOriginal") or tags.get("OffsetTime"))
+                nominal = float(lon) / 15.0
+                if exif_off is not None:
+                    hours = exif_off.total_seconds() / 3600
+                    if abs(hours - nominal) > 2.5:
+                        rows.append(("GEO", "TZ", "Time Zone Consistency", f"EXIF offset {hours:+.1f} h vs. ~{nominal:+.1f} h at this longitude → mismatch"))
+                        narrative.append(f"🕒 Time zone mismatch: EXIF offset {hours:+.1f} h does not fit the GPS longitude (~{nominal:+.1f} h). "
+                                         "The camera clock may be from another country or the GPS tag may be transplanted.")
+                    else:
+                        rows.append(("GEO", "TZ", "Time Zone Consistency", f"EXIF offset {hours:+.1f} h fits the longitude (~{nominal:+.1f} h)"))
+            except (TypeError, ValueError):
+                pass
+    if img is not None:
+        try:
+            img.close()
+        except Exception:
+            pass
 
 
 class PhotoForensicEngine:
@@ -4254,6 +6318,11 @@ class PhotoForensicEngine:
                     if "🚨" in item or "🤖" in item:
                         insert_idx = idx + 1
                 narrative.insert(insert_idx, hw_narrative)
+
+            try:
+                photo_deep_intel(report, raw_bytes, narrative)
+            except Exception as deep_err:
+                narrative.append(f"Deep intel pass skipped: {deep_err}")
 
             if not narrative:
                 narrative.append("Standard file analysis completed. No abnormal markers or stripped indicators detected.")
@@ -5295,7 +7364,7 @@ THEMES["light"].update({
     "accent": "#2563eb", "cyan": "#0891b2", "green": "#059669", "red": "#dc2626",
     "amber": "#d97706", "purple": "#7c3aed", "tree_sel": "#e3ecff",
 })
-APP_VERSION = "v13.1"
+APP_VERSION = "v14.0"
 import importlib.util  # noqa: E402  (PySocks varlık kontrolü)
 
 
@@ -5403,7 +7472,6 @@ class IconBadge(_KitCanvas):
 
 
 # ── Signature XR logo (XyronCenter tarzı: siyah zemin, beyaz fırça yazı) ─────
-import math  # noqa: E402
 try:
     from PIL import ImageFont  # noqa: E402
 except Exception:  # Pillow yoksa logo düz metin olarak çizilir
@@ -6149,7 +8217,7 @@ UI_EXTRA_TRANSLATIONS = {
         "nav_scan": "Kullanıcı Adı", "nav_photo": "Fotoğraf & EXIF", "nav_history": "Geçmiş", "nav_settings": "Ayarlar",
         "menu_label": "MENÜ", "prefs_label": "TERCİHLER", "app_tagline": "OSINT İstihbarat Paketi",
         "theme_to_light": "Açık Tema", "theme_to_dark": "Koyu Tema", "lang_name": "Türkçe",
-        "page_scan_title": "Kullanıcı Adı Taraması", "page_scan_sub": "Hedef kullanıcı adını 6 temel platformda varyasyonlarıyla ya da 70+ global sitede tarayın.",
+        "page_scan_title": "Kullanıcı Adı Taraması", "page_scan_sub": "Hedef kullanıcı adını 7 temel platformda varyasyonlarıyla ya da 70+ global sitede tarayın.",
         "page_photo_title": "Fotoğraf & EXIF Analizi", "page_history_title": "Tarama Geçmişi",
         "page_history_sub": "Önceki taramaları inceleyin, filtreleyin veya yeniden taramaya gönderin.",
         "settings_title": "Ayarlar", "settings_footer_hint": "Değişiklikler kaydedildiğinde anında uygulanır.",
@@ -6186,7 +8254,7 @@ UI_EXTRA_TRANSLATIONS = {
         "nav_scan": "Username", "nav_photo": "Photo & EXIF", "nav_history": "History", "nav_settings": "Settings",
         "menu_label": "MENU", "prefs_label": "PREFERENCES", "app_tagline": "OSINT Intelligence Suite",
         "theme_to_light": "Light Theme", "theme_to_dark": "Dark Theme", "lang_name": "English",
-        "page_scan_title": "Username Scan", "page_scan_sub": "Scan a target username with variations on 6 core platforms or across 70+ global sites.",
+        "page_scan_title": "Username Scan", "page_scan_sub": "Scan a target username with variations on 7 core platforms or across 70+ global sites.",
         "page_photo_title": "Photo & EXIF Analysis", "page_history_title": "Scan History",
         "page_history_sub": "Review, filter or re-run your previous scans.",
         "settings_title": "Settings", "settings_footer_hint": "Changes are applied immediately after saving.",
@@ -6223,7 +8291,7 @@ UI_EXTRA_TRANSLATIONS = {
         "nav_scan": "Никнейм", "nav_photo": "Фото и EXIF", "nav_history": "История", "nav_settings": "Настройки",
         "menu_label": "МЕНЮ", "prefs_label": "ПАРАМЕТРЫ", "app_tagline": "Пакет OSINT-разведки",
         "theme_to_light": "Светлая тема", "theme_to_dark": "Тёмная тема", "lang_name": "Русский",
-        "page_scan_title": "Поиск по никнейму", "page_scan_sub": "Поиск имени с вариациями на 6 основных платформах или на 70+ глобальных сайтах.",
+        "page_scan_title": "Поиск по никнейму", "page_scan_sub": "Поиск имени с вариациями на 7 основных платформах или на 70+ глобальных сайтах.",
         "page_photo_title": "Анализ фото и EXIF", "page_history_title": "История сканирований",
         "page_history_sub": "Просматривайте, фильтруйте или повторяйте прошлые сканирования.",
         "settings_title": "Настройки", "settings_footer_hint": "Изменения применяются сразу после сохранения.",
@@ -6261,6 +8329,186 @@ for _lang_code, _extra in UI_EXTRA_TRANSLATIONS.items():
     TRANSLATIONS.setdefault(_lang_code, {}).update(_extra)
 
 LANG_LABELS = {"TR": "Türkçe (TR)", "EN": "English (EN)", "RU": "Русский (RU)"}
+
+V14_TRANSLATIONS = {
+    "TR": {
+        "preset_options": [
+            "🎯 Core 6 (Varyasyon Modu)", "🌐 Yerleşik Katalog (Elle Ayarlı)", "💻 Yazılım & Geliştirici",
+            "💬 Sosyal & Topluluk", "🎮 Oyun & Espor", "🎨 Medya & Yaratıcı", "🪪 Kimlik & Portfolyo",
+            "🧬 Sherlock Veritabanı", "🛰️ Mega (Sherlock + Maigret Top)", "☢️ Maksimum (Tüm Veritabanları)",
+        ],
+        "scope_info_core": "🎯 7 temel platform, varyasyon modu (60 / 180 / 450 aday)",
+        "scope_info_global": "🌐 {n} elle ayarlanmış yerleşik site (canary soft-404 korumalı)",
+        "scope_info_tech": "💻 {n} geliştirici sitesi (yerleşik + doğrulanmış veritabanı)",
+        "scope_info_social": "💬 {n} sosyal / topluluk sitesi",
+        "scope_info_gaming": "🎮 {n} oyun sitesi",
+        "scope_info_creative": "🎨 {n} medya & yaratıcı site",
+        "scope_info_identity": "🪪 {n} kimlik, iş & portfolyo sitesi",
+        "scope_info_sherlock": "🧬 {n} site: yerleşik katalog + Sherlock kuralları, her pozitif canary ile doğrulanır",
+        "scope_info_mega": "🛰️ {n} site: Sherlock + en popüler Maigret siteleri, profil verisi + pivot",
+        "scope_info_max": "☢️ {n} site: tüm veritabanı (Ayarlar → Site Veritabanları ile güncelleyin)",
+        "page_scan_sub": "Kullanıcı adını 7 temel platformda varyasyonlarıyla ya da Sherlock + Maigret veritabanlarıyla binlerce sitede tarayın.",
+        "sec_intel": "İstihbarat Motoru", "sec_intel_sub": "Hız, doğrulama ve derin veri toplama",
+        "set_workers": "Paralel istek", "set_timeout": "Zaman aşımı (sn)",
+        "set_intel": "Profil verisini topla (isim, biyografi, avatar, konum, bağlantılar)",
+        "set_pivot": "Pivot: profillerdeki diğer hesap bağlantılarını doğrula",
+        "set_recursive": "Özyinelemeli tarama: bulunan yeni kullanıcı adlarını da tara",
+        "set_avatars": "Avatar eşleştirme (aynı profil fotoğrafını platformlar arası bul)",
+        "set_nsfw": "+18 siteleri dahil et",
+        "set_skip_broken": "Kalibrasyonda bozuk çıkan siteleri atla",
+        "sec_sitedb": "Site Veritabanları", "sec_sitedb_sub": "Sherlock + Maigret kuralları ve sağlık durumu",
+        "sitedb_status": "{b} yerleşik · {s} Sherlock · {m} Maigret site\nSon eşitleme: {t}",
+        "sitedb_never": "gömülü kalibre anlık görüntü",
+        "btn_sync_db": "Veritabanını Güncelle", "btn_calibrate": "Siteleri Kalibre Et",
+        "sync_running": "İndiriliyor: {0}", "sync_done": "{0} Sherlock + {1} Maigret kuralı işlendi · {2} site kullanılabilir",
+        "sync_failed": "Güncelleme başarısız: {0}",
+        "calib_running": "{0}/{1} site test edildi · {2} sağlam · {3} bozuk",
+        "calib_done": "Kalibrasyon bitti: {0} sağlam, {1} bozuk site (bozuklar taramada atlanır)",
+        "calib_confirm": "Kalibrasyon {0} siteye ikişer istek gönderir (bilinen hesap + rastgele hesap) ve birkaç dakika sürebilir. Devam edilsin mi?",
+        "sitedb_hint": "Güncelle: Sherlock ve Maigret'in en yeni kurallarını GitHub'dan indirir (~6 MB). Kalibre et: her siteyi bilinen bir hesap ve rastgele bir adla test eder, yanlış sonuç verenleri işaretler.",
+        "btn_identity": "Kimlik Özeti", "identity_title": "Kimlik Özeti", "identity_empty": "Önce bir tarama yapın; bulunan hesaplardan kimlik özeti çıkarılır.",
+        "id_accounts": "{0} hesap · {1} kesin · {2} şüpheli", "id_names": "İSİMLER", "id_locations": "KONUMLAR",
+        "id_usernames": "KULLANICI ADLARI", "id_categories": "KATEGORİLER", "id_bios": "BİYOGRAFİLER", "id_websites": "WEB SİTELERİ",
+        "id_created": "HESAP TARİHLERİ", "id_links": "BAĞLANTILI HESAPLAR (PİVOT)", "id_avatars": "AYNI AVATAR KÜMELERİ",
+        "id_copy": "Metni Kopyala", "id_none": "—", "id_disclaimer": "Heuristik özet: eşleşmeler olası bağlantı göstergesidir, kimlik kanıtı değildir.",
+        "detail_intel": "PROFİL İSTİHBARATI", "detail_name": "İsim", "detail_bio": "Biyografi", "detail_location": "Konum",
+        "detail_followers": "Takipçi", "detail_created": "Oluşturulma", "detail_website": "Web sitesi", "detail_company": "Şirket / İş",
+        "detail_links": "Bağlantılı hesaplar", "detail_confidence": "Güven", "detail_source": "Kural kaynağı",
+        "detail_avatar_match": "Aynı avatar: {0}", "detail_pivot_from": "Pivot kaynağı",
+        "detail_github_id": "GitHub ID", "detail_repos": "Depolar", "detail_langs": "Diller", "detail_emails": "E-postalar (commit / GPG)", "detail_ssh": "SSH anahtarları",
+        "id_emails": "E-POSTALAR", "id_ssh": "SSH ANAHTARLARI",
+        "status_pivot": "Pivot: {0} bağlantılı hesap doğrulanıyor…", "status_recursive": "Özyinelemeli tarama: @{0} ({1} site)…",
+        "status_avatars": "Avatarlar platformlar arası karşılaştırılıyor…",
+        "toast_identity_ready": "Kimlik özeti hazır: {0} hesap, {1} bağlantı",
+        "warn_max_scan": "Maksimum mod {0} siteyi tarar ve birkaç dakika sürebilir. Devam edilsin mi?",
+        "candidate_pivot": "Pivot: {0} profilindeki bağlantıdan bulundu", "candidate_recursive": "Özyinelemeli: {0} profilinde geçen kullanıcı adı",
+        "ph_btn_ela": "ELA Isı Haritası", "ph_btn_url": "URL'den Yükle", "ph_btn_bing": "Bing Görsel", "ph_btn_tineye": "TinEye",
+        "ela_title": "Error Level Analysis (ELA)", "ela_none": "Bu dosya için ELA üretilemedi.",
+        "ela_help": "Parlak bölgeler yeniden sıkıştırmada daha çok değişir. Kenarları takip etmeyen parlak lekeler sonradan düzenleme işareti olabilir (kanıt değildir).",
+        "url_prompt_title": "URL'den görsel", "url_prompt_msg": "Görselin doğrudan bağlantısı (https://…):",
+        "url_download_failed": "Görsel indirilemedi: {0}", "url_not_image": "Bağlantı bir görsel döndürmedi.",
+        "toast_url_loading": "Görsel indiriliyor…",
+    },
+    "EN": {
+        "preset_options": [
+            "🎯 Core 6 (Variation Mode)", "🌐 Built-in Catalog (Hand-tuned)", "💻 Tech & Coding",
+            "💬 Social & Community", "🎮 Gaming & Esports", "🎨 Media & Creative", "🪪 Identity & Portfolio",
+            "🧬 Sherlock Database", "🛰️ Mega (Sherlock + Maigret Top)", "☢️ Maximum (All Databases)",
+        ],
+        "scope_info_core": "🎯 7 core platforms, variation mode (60 / 180 / 450 candidates)",
+        "scope_info_global": "🌐 {n} hand-tuned built-in sites (canary soft-404 protection)",
+        "scope_info_tech": "💻 {n} developer sites (built-in + verified database)",
+        "scope_info_social": "💬 {n} social / community sites",
+        "scope_info_gaming": "🎮 {n} gaming sites",
+        "scope_info_creative": "🎨 {n} media & creative sites",
+        "scope_info_identity": "🪪 {n} identity, business & portfolio sites",
+        "scope_info_sherlock": "🧬 {n} sites: built-in catalog + Sherlock rules, every positive verified with a canary",
+        "scope_info_mega": "🛰️ {n} sites: Sherlock + the most popular Maigret sites, profile intel + pivots",
+        "scope_info_max": "☢️ {n} sites: the whole database (update it in Settings → Site Databases)",
+        "page_scan_sub": "Scan a username with variations on 7 core platforms or across thousands of sites with the Sherlock + Maigret databases.",
+        "sec_intel": "Intelligence Engine", "sec_intel_sub": "Speed, verification and deep data collection",
+        "set_workers": "Parallel requests", "set_timeout": "Timeout (s)",
+        "set_intel": "Collect profile data (name, bio, avatar, location, links)",
+        "set_pivot": "Pivot: verify other accounts linked from profiles",
+        "set_recursive": "Recursive search: also scan newly discovered usernames",
+        "set_avatars": "Avatar matching (find the same profile picture across platforms)",
+        "set_nsfw": "Include 18+ sites",
+        "set_skip_broken": "Skip sites that failed calibration",
+        "sec_sitedb": "Site Databases", "sec_sitedb_sub": "Sherlock + Maigret rules and site health",
+        "sitedb_status": "{b} built-in · {s} Sherlock · {m} Maigret sites\nLast sync: {t}",
+        "sitedb_never": "embedded calibrated snapshot",
+        "btn_sync_db": "Update Databases", "btn_calibrate": "Calibrate Sites",
+        "sync_running": "Downloading: {0}", "sync_done": "{0} Sherlock + {1} Maigret rules processed · {2} sites available",
+        "sync_failed": "Update failed: {0}",
+        "calib_running": "{0}/{1} sites tested · {2} healthy · {3} broken",
+        "calib_done": "Calibration finished: {0} healthy, {1} broken sites (broken ones are skipped)",
+        "calib_confirm": "Calibration sends two requests to each of {0} sites (a known account and a random one) and can take a few minutes. Continue?",
+        "sitedb_hint": "Update downloads the newest Sherlock and Maigret rules from GitHub (~6 MB). Calibrate tests every site with a known account and a random name and flags the ones that give wrong answers.",
+        "btn_identity": "Identity Profile", "identity_title": "Identity Profile", "identity_empty": "Run a scan first; the identity profile is built from the accounts found.",
+        "id_accounts": "{0} accounts · {1} confirmed · {2} suspicious", "id_names": "NAMES", "id_locations": "LOCATIONS",
+        "id_usernames": "USERNAMES", "id_categories": "CATEGORIES", "id_bios": "BIOS", "id_websites": "WEBSITES",
+        "id_created": "ACCOUNT DATES", "id_links": "LINKED ACCOUNTS (PIVOTS)", "id_avatars": "SAME-AVATAR CLUSTERS",
+        "id_copy": "Copy Text", "id_none": "—", "id_disclaimer": "Heuristic summary: matches are possible links, not proof of identity.",
+        "detail_intel": "PROFILE INTELLIGENCE", "detail_name": "Name", "detail_bio": "Bio", "detail_location": "Location",
+        "detail_followers": "Followers", "detail_created": "Created", "detail_website": "Website", "detail_company": "Company / Job",
+        "detail_links": "Linked accounts", "detail_confidence": "Confidence", "detail_source": "Rule source",
+        "detail_avatar_match": "Same avatar: {0}", "detail_pivot_from": "Pivot source",
+        "detail_github_id": "GitHub ID", "detail_repos": "Repositories", "detail_langs": "Languages", "detail_emails": "E-mails (commit / GPG)", "detail_ssh": "SSH keys",
+        "id_emails": "E-MAILS", "id_ssh": "SSH KEYS",
+        "status_pivot": "Pivot: verifying {0} linked accounts…", "status_recursive": "Recursive search: @{0} ({1} sites)…",
+        "status_avatars": "Comparing avatars across platforms…",
+        "toast_identity_ready": "Identity profile ready: {0} accounts, {1} links",
+        "warn_max_scan": "Maximum mode scans {0} sites and can take several minutes. Continue?",
+        "candidate_pivot": "Pivot: found through a link on the {0} profile", "candidate_recursive": "Recursive: username seen on the {0} profile",
+        "ph_btn_ela": "ELA Heatmap", "ph_btn_url": "Load from URL", "ph_btn_bing": "Bing Visual", "ph_btn_tineye": "TinEye",
+        "ela_title": "Error Level Analysis (ELA)", "ela_none": "No ELA could be produced for this file.",
+        "ela_help": "Bright regions change more when recompressed. Bright patches that do not follow edges can indicate later edits (not proof).",
+        "url_prompt_title": "Image from URL", "url_prompt_msg": "Direct link to the image (https://…):",
+        "url_download_failed": "Could not download the image: {0}", "url_not_image": "The link did not return an image.",
+        "toast_url_loading": "Downloading image…",
+    },
+    "RU": {
+        "preset_options": [
+            "🎯 Core 6 (Режим вариаций)", "🌐 Встроенный каталог", "💻 Разработка и код",
+            "💬 Соцсети и сообщества", "🎮 Игры и киберспорт", "🎨 Медиа и творчество", "🪪 Профили и портфолио",
+            "🧬 База Sherlock", "🛰️ Мега (Sherlock + топ Maigret)", "☢️ Максимум (все базы)",
+        ],
+        "scope_info_core": "🎯 7 основных платформ, режим вариаций (60 / 180 / 450 кандидатов)",
+        "scope_info_global": "🌐 {n} встроенных сайтов с ручной настройкой (защита от soft-404)",
+        "scope_info_tech": "💻 {n} сайтов для разработчиков",
+        "scope_info_social": "💬 {n} соцсетей и сообществ",
+        "scope_info_gaming": "🎮 {n} игровых сайтов",
+        "scope_info_creative": "🎨 {n} медиа и творческих сайтов",
+        "scope_info_identity": "🪪 {n} сайтов профилей, бизнеса и портфолио",
+        "scope_info_sherlock": "🧬 {n} сайтов: встроенный каталог + правила Sherlock, каждый результат проверяется канарейкой",
+        "scope_info_mega": "🛰️ {n} сайтов: Sherlock + популярные сайты Maigret, данные профиля + пивоты",
+        "scope_info_max": "☢️ {n} сайтов: вся база (обновление в Настройки → Базы сайтов)",
+        "page_scan_sub": "Поиск имени с вариациями на 6 платформах или по тысячам сайтов из баз Sherlock + Maigret.",
+        "sec_intel": "Движок разведки", "sec_intel_sub": "Скорость, проверка и сбор данных",
+        "set_workers": "Параллельные запросы", "set_timeout": "Таймаут (с)",
+        "set_intel": "Собирать данные профиля (имя, био, аватар, место, ссылки)",
+        "set_pivot": "Пивот: проверять аккаунты, на которые ссылаются профили",
+        "set_recursive": "Рекурсивный поиск: проверять новые найденные никнеймы",
+        "set_avatars": "Сравнение аватаров между платформами",
+        "set_nsfw": "Включать сайты 18+",
+        "set_skip_broken": "Пропускать сайты, не прошедшие калибровку",
+        "sec_sitedb": "Базы сайтов", "sec_sitedb_sub": "Правила Sherlock + Maigret и состояние сайтов",
+        "sitedb_status": "{b} встроенных · {s} Sherlock · {m} Maigret\nПоследнее обновление: {t}",
+        "sitedb_never": "встроенный откалиброванный снимок",
+        "btn_sync_db": "Обновить базы", "btn_calibrate": "Калибровать сайты",
+        "sync_running": "Загрузка: {0}", "sync_done": "Обработано правил: {0} Sherlock + {1} Maigret · доступно сайтов: {2}",
+        "sync_failed": "Ошибка обновления: {0}",
+        "calib_running": "Проверено {0}/{1} · исправных {2} · сломанных {3}",
+        "calib_done": "Калибровка завершена: {0} исправных, {1} сломанных (сломанные пропускаются)",
+        "calib_confirm": "Калибровка отправит по два запроса на {0} сайтов и может занять несколько минут. Продолжить?",
+        "sitedb_hint": "Обновление скачивает свежие правила Sherlock и Maigret с GitHub (~6 МБ). Калибровка проверяет каждый сайт известным аккаунтом и случайным именем.",
+        "btn_identity": "Профиль личности", "identity_title": "Профиль личности", "identity_empty": "Сначала выполните поиск.",
+        "id_accounts": "{0} аккаунтов · {1} подтверждено · {2} подозрительно", "id_names": "ИМЕНА", "id_locations": "МЕСТА",
+        "id_usernames": "НИКНЕЙМЫ", "id_categories": "КАТЕГОРИИ", "id_bios": "БИО", "id_websites": "САЙТЫ",
+        "id_created": "ДАТЫ АККАУНТОВ", "id_links": "СВЯЗАННЫЕ АККАУНТЫ (ПИВОТЫ)", "id_avatars": "ОДИНАКОВЫЕ АВАТАРЫ",
+        "id_copy": "Копировать текст", "id_none": "—", "id_disclaimer": "Эвристическая сводка: совпадения не являются доказательством личности.",
+        "detail_intel": "ДАННЫЕ ПРОФИЛЯ", "detail_name": "Имя", "detail_bio": "Био", "detail_location": "Место",
+        "detail_followers": "Подписчики", "detail_created": "Создан", "detail_website": "Сайт", "detail_company": "Компания / работа",
+        "detail_links": "Связанные аккаунты", "detail_confidence": "Уверенность", "detail_source": "Источник правила",
+        "detail_avatar_match": "Тот же аватар: {0}", "detail_pivot_from": "Источник пивота",
+        "detail_github_id": "GitHub ID", "detail_repos": "Репозитории", "detail_langs": "Языки", "detail_emails": "E-mail (коммиты / GPG)", "detail_ssh": "SSH-ключи",
+        "id_emails": "E-MAIL", "id_ssh": "SSH-КЛЮЧИ",
+        "status_pivot": "Пивот: проверка {0} связанных аккаунтов…", "status_recursive": "Рекурсивный поиск: @{0} ({1} сайтов)…",
+        "status_avatars": "Сравнение аватаров…",
+        "toast_identity_ready": "Профиль готов: {0} аккаунтов, {1} ссылок",
+        "warn_max_scan": "Режим максимум проверит {0} сайтов и может занять несколько минут. Продолжить?",
+        "candidate_pivot": "Пивот: найдено по ссылке в профиле {0}", "candidate_recursive": "Рекурсия: никнейм из профиля {0}",
+        "ph_btn_ela": "Карта ELA", "ph_btn_url": "Загрузить по URL", "ph_btn_bing": "Bing Visual", "ph_btn_tineye": "TinEye",
+        "ela_title": "Error Level Analysis (ELA)", "ela_none": "Для этого файла ELA построить не удалось.",
+        "ela_help": "Яркие области сильнее меняются при пересжатии. Яркие пятна вне контуров могут указывать на правки (не доказательство).",
+        "url_prompt_title": "Изображение по URL", "url_prompt_msg": "Прямая ссылка на изображение (https://…):",
+        "url_download_failed": "Не удалось скачать изображение: {0}", "url_not_image": "Ссылка не вернула изображение.",
+        "toast_url_loading": "Загрузка изображения…",
+    },
+}
+for _lang_code, _extra in V14_TRANSLATIONS.items():
+    TRANSLATIONS.setdefault(_lang_code, {}).update(_extra)
+
 
 class PhotoOSINTPanel:
     def __init__(self, parent_frame: tk.Frame, app):
@@ -6308,6 +8556,9 @@ class PhotoOSINTPanel:
         self.btn_load = ModernButton(actions, text=self.tr("ph_btn_load"), icon="folder", variant="primary",
                                      size="lg", surface="bg", command=self.select_image, tooltip="Ctrl+O")
         self.btn_load.pack(side=tk.RIGHT)
+        self.btn_url = ModernButton(actions, text=self.tr("ph_btn_url"), icon="link", variant="secondary",
+                                    size="lg", surface="bg", icon_color="cyan", command=self.load_from_url)
+        self.btn_url.pack(side=tk.RIGHT, padx=(0, S(8)))
         self.top_bar = actions
         self.btn_bar = actions
 
@@ -6387,6 +8638,9 @@ class PhotoOSINTPanel:
         self.btn_street = _act("ph_btn_street", "world", "cyan", self.open_street_view)
         self.btn_lens = _act("ph_btn_lens", "search", "accent", lambda: self.visual_search("lens"))
         self.btn_yandex = _act("ph_btn_yandex", "search", "red", lambda: self.visual_search("yandex"))
+        self.btn_bing = _act("ph_btn_bing", "search", "cyan", lambda: self.visual_search("bing"))
+        self.btn_tineye = _act("ph_btn_tineye", "search", "purple", lambda: self.visual_search("tineye"))
+        self.btn_ela = _act("ph_btn_ela", "eye", "amber", self.view_ela)
         self.btn_thumb = _act("ph_btn_thumb", "picture", "amber", self.view_embedded_thumbnail)
         self.btn_export = _act("ph_btn_export", "save", "purple", self.export_report_txt)
 
@@ -6473,6 +8727,7 @@ class PhotoOSINTPanel:
         self.lbl_ph_title.config(text=self.tr("page_photo_title"))
         self.lbl_ph_sub.config(text=self.tr("ph_sub"))
         self.btn_load.config(text=self.tr("ph_btn_load"))
+        self.btn_url.config(text=self.tr("ph_btn_url"))
         for b in self.action_buttons:
             b.config(text=self.tr(b._tr_key))
         self.action_flow.refresh()
@@ -6716,6 +8971,7 @@ class PhotoOSINTPanel:
 
     def analyze_file(self, filepath: str):
         self.current_file_path = filepath
+        self.current_source_url = None
         self.current_gps_coords = None
         self.current_gps_heading = None
         self.current_report = None
@@ -7149,6 +9405,11 @@ class PhotoOSINTPanel:
     def visual_search(self, engine: str):
         if not self.current_file_path:
             return
+        src_url = getattr(self, "current_source_url", None)
+        if src_url:
+            # image came from the web: search the original URL, nothing is uploaded
+            open_url_clean_session(self._reverse_search_url(engine, src_url))
+            return
 
         # OPSEC confirmation prompt on every upload
         confirm = messagebox.askyesno(
@@ -7167,15 +9428,9 @@ class PhotoOSINTPanel:
         def _worker():
             img_url = self._upload_temp_image_for_osint(target_file)
             if img_url:
-                encoded = urllib.parse.quote_plus(img_url)
-                target_url = (
-                    f"https://lens.google.com/uploadbyurl?url={encoded}"
-                    if engine == "lens"
-                    else f"https://yandex.com/images/search?rpt=imageview&url={encoded}"
-                )
-                open_url_clean_session(target_url)
+                open_url_clean_session(self._reverse_search_url(engine, img_url))
             else:
-                open_url_clean_session("https://lens.google.com/" if engine == "lens" else "https://yandex.com/images/")
+                open_url_clean_session(self._reverse_search_home(engine))
                 self.app.safe_after(0, self.app.toast, self.tr("toast_upload_failed"), "warn")
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -7245,6 +9500,110 @@ class PhotoOSINTPanel:
     def _enable_result_actions(self):
         for b in (self.btn_lens, self.btn_yandex, self.btn_export):
             b.configure(state=tk.NORMAL)
+        self._v14_after_report(self.current_report)
+
+    # ── v14: ELA viewer, load from URL, more reverse-search engines ─────────
+    def _v14_after_report(self, report):
+        has_ela = getattr(report, "ela_image", None) is not None
+        if hasattr(self, "btn_ela"):
+            self.btn_ela.configure(state=tk.NORMAL if has_ela else tk.DISABLED)
+        for b in (getattr(self, "btn_bing", None), getattr(self, "btn_tineye", None)):
+            if b is not None:
+                b.configure(state=tk.NORMAL)
+
+    def view_ela(self):
+        report = self.current_report
+        heat = getattr(report, "ela_image", None) if report is not None else None
+        if heat is None:
+            messagebox.showinfo(self.tr("ela_title"), self.tr("ela_none"), parent=self.root)
+            return
+        S = UIKit.S
+        p = self.app.palette
+        win = tk.Toplevel(self.root)
+        win.title(f"{self.tr('ela_title')} · {os.path.basename(self.current_file_path or '')}")
+        win.configure(bg=p["bg"])
+        win.transient(self.root)
+        self.app.apply_windows_titlebar(win)
+        stats = getattr(report, "ela_stats", {}) or {}
+        info = (f"mean {stats.get('mean')} · p99 {stats.get('p99')} · max {stats.get('max')} · "
+                f"hot {stats.get('hot_ratio')}% · block CoV {stats.get('block_cov')} · JPEG Q{stats.get('quality')}")
+        tk.Label(win, text=info, bg=p["bg"], fg=p["fg"], font=UIKit.font(10, "semibold")).pack(anchor="w", padx=S(18), pady=(S(14), S(2)))
+        tk.Label(win, text=self.tr("ela_help"), bg=p["bg"], fg=p["muted"], font=UIKit.font(9), wraplength=S(860),
+                 justify=tk.LEFT).pack(anchor="w", padx=S(18), pady=(0, S(10)))
+        view = heat.convert("RGB")
+        try:
+            from PIL import ImageOps as _IO
+            view = _IO.colorize(heat.convert("L"), black="#05060a", white="#ffe066", mid="#e8590c")
+        except Exception:
+            pass
+        max_w, max_h = S(900), S(620)
+        view.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+        photo = ImageTk.PhotoImage(view)
+        lbl = tk.Label(win, image=photo, bg=p["bg"])
+        lbl.image = photo
+        lbl.pack(padx=S(18), pady=(0, S(18)))
+        win.bind("<Escape>", lambda _e: win.destroy())
+
+    def load_from_url(self):
+        from tkinter import simpledialog
+        url = simpledialog.askstring(self.tr("url_prompt_title"), self.tr("url_prompt_msg"), parent=self.root)
+        if not url:
+            return
+        url = url.strip()
+        if not re.match(r"^https?://", url, re.I):
+            messagebox.showwarning(self.tr("url_prompt_title"), self.tr("url_not_image"), parent=self.root)
+            return
+        self.app.toast(self.tr("toast_url_loading"), "info")
+
+        def worker():
+            try:
+                sess = get_thread_session()
+                r = sess.get(url, headers={"User-Agent": random.choice(USER_AGENTS), "Accept": "image/*,*/*;q=0.5"},
+                             timeout=20, stream=True)
+                if r.status_code != 200:
+                    r.close()
+                    raise ValueError(f"HTTP {r.status_code}")
+                data = b"".join(_iter_capped(r, MAX_FORENSIC_FILE_SIZE))
+                fmt = detect_structural_format(data[:64]) if data else ""
+                try:
+                    with Image.open(io.BytesIO(data)) as probe_img:
+                        ext = (probe_img.format or fmt or "img").lower().replace("jpeg", "jpg")
+                except Exception:
+                    raise ValueError(self.tr("url_not_image"))
+                folder = os.path.join(APP_DATA_DIR, "downloads")
+                os.makedirs(folder, exist_ok=True)
+                name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(urllib.parse.urlsplit(url).path))[:60] or "image"
+                if not name.lower().endswith("." + ext):
+                    name = f"{name}.{ext}"
+                path = os.path.join(folder, f"{hashlib.sha1(data).hexdigest()[:10]}_{name}")
+                with open(path, "wb") as f:
+                    f.write(data)
+            except (requests.exceptions.RequestException, ValueError, OSError) as e:
+                msg = self.tr("url_download_failed").format(e)
+                self.app.safe_after(0, lambda: messagebox.showerror(self.tr("url_prompt_title"), msg, parent=self.root))
+                return
+
+            def start():
+                self.analyze_file(path)
+                self.current_source_url = url
+            self.app.safe_after(0, start)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @staticmethod
+    def _reverse_search_url(engine: str, img_url: str) -> str:
+        enc = urllib.parse.quote_plus(img_url)
+        return {
+            "lens": f"https://lens.google.com/uploadbyurl?url={enc}",
+            "yandex": f"https://yandex.com/images/search?rpt=imageview&url={enc}",
+            "bing": f"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{enc}",
+            "tineye": f"https://tineye.com/search?url={enc}",
+        }.get(engine, f"https://lens.google.com/uploadbyurl?url={enc}")
+
+    @staticmethod
+    def _reverse_search_home(engine: str) -> str:
+        return {"lens": "https://lens.google.com/", "yandex": "https://yandex.com/images/",
+                "bing": "https://www.bing.com/visualsearch", "tineye": "https://tineye.com/"}.get(engine, "https://lens.google.com/")
 
     def _tab_labels(self):
         return [strip_icon_prefix(self.tr(k)) for k in ("ph_tab_tags", "ph_tab_forensic", "ph_tab_report")]
@@ -7290,11 +9649,12 @@ class OSINTApp:
         self.scan_depth = get_db_setting("scan_depth", "standard")
         if self.scan_depth not in DEPTH_BUDGETS:
             self.scan_depth = "standard"
+        self._v14_init_settings()
 
         self._ui_queue = queue.Queue()
         self.auto_refresh_job = None
 
-        self.root.title("XR OSINT Suite Pro")
+        self.root.title(f"XR Osint {APP_VERSION}")
         self.root.configure(bg=self.palette["bg"])
         self.root.unbind_class("TCombobox", "<MouseWheel>")
         self._restore_geometry()
@@ -7515,6 +9875,9 @@ class OSINTApp:
         self.copy_found_btn = ModernButton(actions, text=self.tr("btn_copy_found"), icon="copy", variant="secondary",
                                            surface="bg", icon_color="green", command=self.copy_found_links)
         self.copy_found_btn.pack(side=tk.RIGHT, padx=(0, S(8)))
+        self.identity_btn = ModernButton(actions, text=self.tr("btn_identity"), icon="people", variant="secondary",
+                                         surface="bg", icon_color="cyan", command=self.show_identity_profile)
+        self.identity_btn.pack(side=tk.RIGHT, padx=(0, S(8)))
         self.clear_btn = ModernButton(actions, text=self.tr("btn_clear"), icon="delete", variant="ghost",
                                       surface="bg", command=self.clear_table)
         self.clear_btn.pack(side=tk.RIGHT, padx=(0, S(6)))
@@ -7931,6 +10294,7 @@ class OSINTApp:
                                           icon_color="amber", surface="card", command=self._open_data_folder)
         self.btn_open_data.pack(side=tk.RIGHT, padx=(S(8), 0))
         self._label(data_line, APP_DATA_DIR, bg="card", fg="muted", font=("Consolas", 9), anchor="w").pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._v14_settings_sections(grid)
 
     def apply_runtime_theme(self):
         self.palette = resolve_palette(self.theme_mode)
@@ -8057,6 +10421,7 @@ class OSINTApp:
             if enc_check and not enc_check.startswith("DPAPI:"):
                 messagebox.showwarning(self.tr("dpapi_warn_title"), self.tr("dpapi_warn_msg"), parent=self.root)
         set_db_setting("auto_refresh_interval", self.interval_combo.get().strip())
+        self._v14_save_settings()
         close_all_active_sessions()
         self.apply_runtime_theme()
         self.apply_language_change()
@@ -8170,6 +10535,7 @@ class OSINTApp:
             self.filter_history_tree()
         self._hide_detail()
         self.on_confidence_filter_changed()
+        self._v14_apply_language()
 
     def get_current_scope_preset(self):
         idx = self.scope_preset_combo.current() if hasattr(self, "scope_preset_combo") else 0
@@ -8180,6 +10546,8 @@ class OSINTApp:
             return [p for p, var in self.platform_vars.items() if var.get()]
         if preset_key == "all_global":
             return list(OSINT_SITE_CATALOG.keys())
+        if preset_key in ("sherlock", "mega", "max"):
+            return SITE_REGISTRY.tier(preset_key, include_nsfw=self.engine_nsfw, skip_broken=self.engine_skip_broken)
         cat_map = {
             "tech": "Tech / Coding",
             "social": "Social / Community",
@@ -8190,7 +10558,11 @@ class OSINTApp:
         target_cat = cat_map.get(preset_key)
         if not target_cat:
             return list(OSINT_SITE_CATALOG.keys())
-        return [p for p, data in OSINT_SITE_CATALOG.items() if data.get("category") == target_cat]
+        names = [p for p, data in OSINT_SITE_CATALOG.items() if data.get("category") == target_cat]
+        for name in SITE_REGISTRY.tier("mega", include_nsfw=self.engine_nsfw, skip_broken=self.engine_skip_broken):
+            if name not in OSINT_SITE_CATALOG and (SITE_REGISTRY.get(name) or {}).get("category") == target_cat:
+                names.append(name)
+        return names
 
     def on_scope_preset_changed(self, event=None):
         idx = self.scope_preset_combo.current() if hasattr(self, "scope_preset_combo") else 0
@@ -8199,17 +10571,19 @@ class OSINTApp:
 
     def update_scope_info_label(self, idx=0):
         info_keys = [
-            "scope_info_core",
-            "scope_info_global",
-            "scope_info_tech",
-            "scope_info_social",
-            "scope_info_gaming",
-            "scope_info_creative",
-            "scope_info_identity",
+            "scope_info_core", "scope_info_global", "scope_info_tech", "scope_info_social", "scope_info_gaming",
+            "scope_info_creative", "scope_info_identity", "scope_info_sherlock", "scope_info_mega", "scope_info_max",
         ]
         key = info_keys[idx] if 0 <= idx < len(info_keys) else "scope_info_core"
+        text = self.tr(key)
+        if "{n}" in text:
+            preset = SCOPE_PRESET_KEYS[idx] if 0 <= idx < len(SCOPE_PRESET_KEYS) else "core_6"
+            try:
+                text = text.format(n=len(self.get_platforms_for_preset(preset)))
+            except (KeyError, IndexError, ValueError):
+                text = text.replace("{n}", "?")
         if hasattr(self, "lbl_scope_info"):
-            self.lbl_scope_info.config(text=self.tr(key))
+            self.lbl_scope_info.config(text=text)
 
     def on_depth_changed(self, event=None):
         idx = max(0, self.depth_combo.current())
@@ -8314,7 +10688,8 @@ class OSINTApp:
                 if not domain:
                     site_map = {
                         "Instagram": "instagram.com", "TikTok": "tiktok.com", "Twitter (X)": "x.com",
-                        "YouTube": "youtube.com", "Roblox": "roblox.com", "Steam": "steamcommunity.com"
+                        "YouTube": "youtube.com", "Roblox": "roblox.com", "Steam": "steamcommunity.com",
+                        "GitHub": "github.com"
                     }
                     domain = site_map.get(vals[0], "")
                 query = f'site:{domain} "{vals[1]}"' if domain else f'"{vals[1]}"'
@@ -8700,9 +11075,9 @@ class OSINTApp:
         if not getattr(self, "platform_stats", None):
             return
         if len(self.platform_stats) > 8:
-            total_items = sum(s["total"] for s in self.platform_stats.values())
-            done_items = sum(s["done"] for s in self.platform_stats.values())
-            cooling = [p for p in self.platform_stats if self.pacer.is_cooling_down(p)]
+            total_items = getattr(self, "_ps_total", 0) or sum(s["total"] for s in self.platform_stats.values())
+            done_items = getattr(self, "_ps_done", 0) if getattr(self, "_ps_total", 0) else sum(s["done"] for s in self.platform_stats.values())
+            cooling = self.pacer.cooling_platforms(limit=2)
             cool_str = f"  ·  ⏳ Cooldown: {', '.join(cooling[:2])}" if cooling else ""
             text = f"{done_items}/{total_items}{cool_str}"
         else:
@@ -8827,6 +11202,11 @@ class OSINTApp:
             if not selected_platforms:
                 messagebox.showwarning("XR OSINT", self.tr("warn_no_plat"))
                 return
+            if preset == "max" and len(selected_platforms) > 1500:
+                if not messagebox.askyesno("XR Osint", self.tr("warn_max_scan").format(len(selected_platforms)), parent=self.root):
+                    return
+        self.identity_profile = None
+        self._ps_total = self._ps_done = 0
 
         if self.auto_refresh_job:
             try:
@@ -8894,7 +11274,7 @@ class OSINTApp:
                 local_results = []
 
                 platform_max_workers = {
-                    "Roblox": 1, "Instagram": 2, "Steam": 2, "Twitter (X)": 3, "TikTok": 3, "YouTube": 4
+                    "Roblox": 1, "Instagram": 2, "Steam": 2, "Twitter (X)": 3, "TikTok": 3, "YouTube": 4, "GitHub": 4
                 }
                 executors = {
                     p: concurrent.futures.ThreadPoolExecutor(max_workers=platform_max_workers.get(p, 3))
@@ -8936,6 +11316,12 @@ class OSINTApp:
                     elif p == "Steam":
                         for user in u_list:
                             fut = executors[p].submit(check_steam_profile, user, None, self.cancel_event, self.pacer)
+                            futures[fut] = p
+                            self.active_futures.append(fut)
+                    elif p == "GitHub":
+                        for user in u_list:
+                            fut = executors[p].submit(check_github_profile, user, None, self.cancel_event, self.pacer,
+                                                      user == u_list[0] or user.lower() == base_username.lower())
                             futures[fut] = p
                             self.active_futures.append(fut)
 
@@ -8988,131 +11374,17 @@ class OSINTApp:
                     except Exception:
                         pass
             else:
-                # ── Global Sherlock / Maigret Reconnaissance Execution ──
-                u_targets = [base_username]
-                if refresh:
-                    vars_list = generate_variations(base_username, platform=None, refresh_mode=True, exclude_set={base_username.lower()}, budget=5)
-                    if vars_list:
-                        u_targets = [base_username] + [v for v in vars_list if v.lower() != base_username.lower()][:2]
+                # ── Global Sherlock / Maigret reconnaissance (v14 engine) ──
+                local_results, not_found_count, error_count = self._run_global_scan(
+                    base_username, target_platforms, refresh, current_scan_id)
 
-                platform_targets = {p: u_targets for p in target_platforms}
-                self.platform_stats = {p: {"total": len(u_targets), "done": 0} for p in target_platforms}
-                self.safe_after(0, self.update_platform_status)
-
-                total_tasks = sum(s["total"] for s in self.platform_stats.values())
-                completed = 0
-                not_found_count = 0
-                error_count = 0
-                local_results = []
-
-                global_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
-                self.active_executors = [global_executor]
-
-                futures = {}
-                self.active_futures = []
-
-                for p in target_platforms:
-                    if self.cancel_event.is_set() or current_scan_id != self.scan_id:
-                        break
-                    for user in platform_targets[p]:
-                        if p == "Roblox":
-                            fut = global_executor.submit(check_roblox_bulk, ([user], None, self.cancel_event, self.pacer))
-                        elif p == "Instagram":
-                            fut = global_executor.submit(check_instagram_profile, user, None, self.cancel_event, self.pacer)
-                        elif p == "TikTok":
-                            fut = global_executor.submit(check_tiktok_profile, user, None, self.cancel_event, self.pacer)
-                        elif p == "Twitter (X)":
-                            fut = global_executor.submit(check_twitter_profile, user, None, self.cancel_event, self.pacer, self.cooldowns, self.twitter_bearer_token)
-                        elif p == "YouTube":
-                            fut = global_executor.submit(check_youtube_profile, user, None, self.cancel_event, self.pacer)
-                        elif p == "Steam":
-                            fut = global_executor.submit(check_steam_profile, user, None, self.cancel_event, self.pacer)
-                        else:
-                            site_meta = OSINT_SITE_CATALOG.get(p)
-                            fut = global_executor.submit(probe_catalog_site, site_meta, user, None, self.cancel_event, self.pacer)
-                        futures[fut] = (p, user)
-                        self.active_futures.append(fut)
-
-                for future in concurrent.futures.as_completed(futures):
-                    if self.cancel_event.is_set() or current_scan_id != self.scan_id:
-                        break
-                    plat, user = futures[future]
-                    try:
-                        res = future.result()
-                    except Exception:
-                        continue
-
-                    if res:
-                        items = res if plat == "Roblox" else [res]
-                        for item in items:
-                            local_results.append(item)
-                            score = get_conf_score(item)
-                            if score > 0:
-                                p_key = (item[0], item[1].lower())
-                                if isinstance(item, ScanResult):
-                                    item.is_pinned = True
-                                    with self.state_lock:
-                                        self.pinned_results[p_key] = item
-                                else:
-                                    pinned_tuple = (item[0], item[1], item[2], f"📌 {item[3]}")
-                                    with self.state_lock:
-                                        self.pinned_results[p_key] = pinned_tuple
-                                    item = pinned_tuple
-                            elif score == 0:
-                                not_found_count += 1
-                            else:
-                                error_count += 1
-
-                            if current_scan_id == self.scan_id:
-                                self.safe_after(0, self.insert_single_result, item)
-
-                    self.platform_stats[plat]["done"] += 1
-                    completed += 1
-                    progress_pct = (completed / total_tasks) * 100 if total_tasks > 0 else 0
-                    if current_scan_id == self.scan_id:
-                        self.safe_after(0, self.update_dashboard_metrics, completed, len(self.pinned_results), not_found_count, error_count, progress_pct)
-                        self.safe_after(0, self.update_platform_status)
-
-                try:
-                    global_executor.shutdown(wait=False, cancel_futures=True)
-                except Exception:
-                    pass
-
-            # ── Second-chance Retry Round for Transient Failures (429, Timeout, Unverified) ──
+            # ── Second-chance retry round for transient failures (parallel) ──
             if not self.cancel_event.is_set() and current_scan_id == self.scan_id:
-                transient_statuses = {ScanStatus.RATE_LIMITED, ScanStatus.TIMEOUT, ScanStatus.CONNECTION_ERROR, ScanStatus.UNVERIFIED}
-                retry_targets = [r for r in local_results if isinstance(r, ScanResult) and r.status in transient_statuses]
-                if retry_targets:
-                    alt_uas = [
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:129.0) Gecko/20100101 Firefox/129.0",
-                    ]
-                    time.sleep(0.8)
-                    for item in retry_targets:
-                        if self.cancel_event.is_set() or current_scan_id != self.scan_id:
-                            break
-                        p_name = item.platform
-                        u_name = item.username
-                        site_m = OSINT_SITE_CATALOG.get(p_name)
-                        if site_m:
-                            try:
-                                retry_meta = dict(site_m)
-                                retry_meta["headers"] = {"User-Agent": random.choice(alt_uas), "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
-                                retried = probe_catalog_site(retry_meta, u_name, session=get_thread_session(), cancel_event=self.cancel_event, pacer=self.pacer, timeout=7.5)
-                                if retried and retried.status not in transient_statuses:
-                                    try:
-                                        idx = local_results.index(item)
-                                        local_results[idx] = retried
-                                    except ValueError:
-                                        local_results.append(retried)
-                                    if get_conf_score(retried) > 0:
-                                        with self.state_lock:
-                                            self.pinned_results[(retried.platform, retried.username.lower())] = retried
-                                        if current_scan_id == self.scan_id:
-                                            self.safe_after(0, self.insert_single_result, retried)
-                            except Exception:
-                                pass
+                self._retry_transient(local_results, current_scan_id)
+
+            # ── v14: pivots, recursive search, avatar correlation, identity profile ──
+            if not self.cancel_event.is_set() and current_scan_id == self.scan_id:
+                self._v14_post_scan(local_results, base_username, target_platforms, current_scan_id)
 
             if current_scan_id == self.scan_id and not self.cancel_event.is_set():
                 save_scan_to_db(base_username, local_results)
@@ -9243,6 +11515,10 @@ class OSINTApp:
 
         self.apply_filter()
         self._notify_scan_done(found_count)
+        prof = self.identity_profile
+        if prof and prof.get("accounts") and (prof.get("names") or prof.get("links") or prof.get("avatar_clusters")):
+            msg = self.tr("toast_identity_ready").format(prof["accounts"], len(prof.get("links", [])))
+            self.root.after(3200, lambda: self.toast(msg, "info", duration=4200))
 
         if not self.cancel_event.is_set() and self.auto_refresh_var.get():
             self.auto_refresh_cycle_count += 1
@@ -9302,7 +11578,7 @@ class OSINTApp:
             candidates_tested = sorted(list({r[1] for r in self.last_results}))
 
             audit_metadata = {
-                "tool": "XR OSINT Suite v9.0 Pro",
+                "tool": f"XR Osint {APP_VERSION}",
                 "target": target_username,
                 "timestamp_local": scan_time_local,
                 "timestamp_utc": scan_time_utc,
@@ -9331,15 +11607,18 @@ class OSINTApp:
                         "confidence": str(r[3]),
                         "url": r[2],
                         "candidate_derivation": reason,
-                        "rationale": rationale_str
+                        "rationale": rationale_str,
+                        "rule_source": getattr(r, "source", "") or "builtin",
+                        "intel": getattr(r, "intel", {}) or {},
                     })
                 with open(filepath, "w", encoding="utf-8") as f:
-                    json.dump({"scan_audit": audit_metadata, "results": data}, f, ensure_ascii=False, indent=2)
+                    json.dump({"scan_audit": audit_metadata, "identity_profile": build_identity_profile(self.last_results),
+                               "results": data}, f, ensure_ascii=False, indent=2, default=str)
 
             elif fp_lower.endswith(".csv"):
                 with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
                     writer = csv.writer(f)
-                    writer.writerow(["# XR OSINT Suite v9.0 Pro - Investigation Audit Export", f"Target: @{target_username}", f"Date: {scan_time_local}"])
+                    writer.writerow([f"# XR Osint {APP_VERSION} - Investigation Audit Export", f"Target: @{target_username}", f"Date: {scan_time_local}"])
                     writer.writerow(["Platform", "Username", "Candidate_Derivation", "Status", "URL", "Rationale"])
                     for r in self.last_results:
                         reason = getattr(r, "candidate_reason", "") or explain_candidate_derivation(target_username, r[1], self.current_lang)
@@ -9356,7 +11635,7 @@ class OSINTApp:
                 lines = [
                     "=" * 76,
                     f"XR USERNAME OSINT REPORT - @{target_username}",
-                    f"Tool: XR OSINT Suite v9.0 Pro | Generated: {scan_time_local}",
+                    f"Tool: XR Osint {APP_VERSION} | Generated: {scan_time_local}",
                     f"Preset: {preset_name} | Depth: {depth_val} ({depth_budget} candidates)",
                     f"Platforms ({len(platforms_scanned)}): {', '.join(platforms_scanned)}",
                     f"Candidates Tested ({len(candidates_tested)}): {', '.join(candidates_tested[:10])}{'...' if len(candidates_tested) > 10 else ''}",
@@ -9368,16 +11647,49 @@ class OSINTApp:
                 for r in found_items:
                     reason = getattr(r, "candidate_reason", "") or explain_candidate_derivation(target_username, r[1], self.current_lang)
                     lines.append(f"[{r[0]}] @{r[1]} -> {r[2]} ({r[3]}) [Gerekçe: {reason}]")
+                    intel = getattr(r, "intel", {}) or {}
+                    for k in ("name", "bio", "location", "followers", "created", "website", "company"):
+                        if intel.get(k) not in (None, ""):
+                            lines.append(f"      {k}: {intel[k]}")
+                    for k in ("github_id", "account_type", "twitter", "public_repos", "hireable"):
+                        if intel.get(k) not in (None, ""):
+                            lines.append(f"      {k}: {intel[k]}")
+                    for k in ("languages", "top_repos", "gpg_uids"):
+                        if intel.get(k):
+                            lines.append(f"      {k}: {', '.join(map(str, intel[k]))}")
+                    for e in intel.get("emails") or []:
+                        lines.append(f"      email: {e['email']} ({', '.join(e.get('names', [])[:2]) or '-'}; {', '.join(e.get('sources', [])[:3])})")
+                    for k in intel.get("ssh_keys") or []:
+                        lines.append(f"      ssh: {k['type']} {k['fp']}")
+                    for link in intel.get("links", [])[:10]:
+                        lines.append(f"      link: {link['site']} @{link['username']} {link['url']}")
+                prof = build_identity_profile(self.last_results)
+                lines += ["", "=" * 76, "IDENTITY PROFILE (heuristic)", "=" * 76]
+                lines.append("Names: " + "; ".join(f"{n} ({', '.join(p)})" for n, p in prof["names"]) if prof["names"] else "Names: -")
+                lines.append("Locations: " + "; ".join(f"{n} ({', '.join(p)})" for n, p in prof["locations"]) if prof["locations"] else "Locations: -")
+                lines.append("E-mails: " + "; ".join(f"{m} ({', '.join(src)})" for m, src in prof["emails"]) if prof["emails"] else "E-mails: -")
+                lines.append("Linked accounts: " + "; ".join(f"{l['site']} @{l['username']}" for l in prof["links"]) if prof["links"] else "Linked accounts: -")
                 with open(filepath, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
 
             else:
+                def _intel_cell(r):
+                    intel = getattr(r, "intel", {}) or {}
+                    bits = [str(intel[k]) for k in ("name", "location", "created") if intel.get(k)]
+                    if intel.get("followers") not in (None, ""):
+                        bits.append(f"{intel['followers']} followers")
+                    if intel.get("avatar_match"):
+                        bits.append("same avatar: " + ", ".join(intel["avatar_match"]))
+                    return html.escape(" · ".join(bits))
+                export_rows = sorted(self.last_results, key=lambda r: -get_conf_score(r))
+                if len(export_rows) > 800:
+                    export_rows = [r for r in export_rows if get_conf_score(r) != 0]
                 rows_html = "".join(
                     f"<tr><td>{html.escape(r[0])}</td><td>{html.escape(r[1])}</td>"
                     f"<td><span class='badge'>{html.escape(getattr(r, 'candidate_reason', '') or explain_candidate_derivation(target_username, r[1], self.current_lang))}</span></td>"
-                    f"<td>{html.escape(r[3])}</td>"
+                    f"<td>{html.escape(r[3])}</td><td>{_intel_cell(r)}</td>"
                     f"<td><a href='{html.escape(r[2])}' target='_blank'>{html.escape(r[2])}</a></td></tr>"
-                    for r in self.last_results
+                    for r in export_rows
                 )
                 html_doc = f"""<!DOCTYPE html><html><head><meta charset="UTF-8">
                 <title>XR OSINT Audit Report - @{html.escape(target_username)}</title>
@@ -9398,7 +11710,7 @@ class OSINTApp:
                 </style></head><body>
                 <div class="header">
                     <h2 style="margin:0 0 8px 0;color:#f8fafc">XR OSINT Investigation Audit Report</h2>
-                    <div style="font-size:13px;color:#94a3b8">Target Handle: <strong style="color:#f1f5f9">@{html.escape(target_username)}</strong> | Suite Version: <strong>v9.0 Pro</strong></div>
+                    <div style="font-size:13px;color:#94a3b8">Target Handle: <strong style="color:#f1f5f9">@{html.escape(target_username)}</strong> | Suite Version: <strong>{APP_VERSION}</strong></div>
                     <div class="meta-grid">
                         <div class="meta-card"><div class="meta-label">Tarih (Local / UTC)</div><div class="meta-val">{html.escape(scan_time_local)}</div></div>
                         <div class="meta-card"><div class="meta-label">Kapsam & Derinlik</div><div class="meta-val">{html.escape(preset_name)} ({depth_budget} aday)</div></div>
@@ -9407,7 +11719,7 @@ class OSINTApp:
                     </div>
                 </div>
                 <table>
-                    <thead><tr><th>Platform</th><th>Kullanıcı Adı</th><th>Aday Türetim Gerekçesi</th><th>Sonuç Durumu</th><th>Profil Bağlantısı</th></tr></thead>
+                    <thead><tr><th>Platform</th><th>Kullanıcı Adı</th><th>Aday Türetim Gerekçesi</th><th>Sonuç Durumu</th><th>Profil Verisi</th><th>Profil Bağlantısı</th></tr></thead>
                     <tbody>{rows_html}</tbody>
                 </table>
                 <div class="disclaimer">⚠️ <strong>OPSEC & Hukuki Uyarı:</strong> Bu rapor açık kaynak istihbaratı (OSINT) ve güvenlik araştırması amacıyla üretilmiştir. Sayfa başlıkları ve heuristik korelasyonlar olası bağlantı göstergeleridir; kesin şahıs atfı yapılmadan önce bağımsız birincil kaynaklarla teyit edilmelidir.</div>
@@ -9758,6 +12070,7 @@ class OSINTApp:
             _field("detail_rationale", res.rationale)
             reason = res.candidate_reason or explain_candidate_derivation(self.last_target_username or res.username, res.username, self.current_lang)
             _field("detail_reason", reason)
+            self._detail_intel_section(body, res, _field)
         if not self.detail_wrap.winfo_ismapped():
             self.detail_wrap.pack(side=tk.RIGHT, fill=tk.Y, before=self.tree_frame)
         self.detail_scroll.canvas.yview_moveto(0)
@@ -9893,10 +12206,567 @@ class OSINTApp:
         except (OSError, AttributeError) as e:
             messagebox.showerror(self.tr("err_generic"), str(e), parent=self.root)
 
+    # ════════════════════════════════════════════════════════════════════════
+    # ── v14 intelligence engine wiring ──────────────────────────────────────
+    def _v14_init_settings(self):
+        def _int(key, default, allowed):
+            val = get_db_setting(key, str(default))
+            return int(val) if val in allowed else default
+        self.engine_workers = _int("engine_workers", 32, ENGINE_WORKER_OPTIONS)
+        self.engine_timeout = float(_int("engine_timeout", 6, ENGINE_TIMEOUT_OPTIONS))
+        self.engine_intel = get_db_setting("engine_intel", "1") == "1"
+        self.engine_pivot = get_db_setting("engine_pivot", "1") == "1"
+        self.engine_recursive = get_db_setting("engine_recursive", "1") == "1"
+        self.engine_avatars = get_db_setting("engine_avatars", "1") == "1"
+        self.engine_nsfw = get_db_setting("engine_nsfw", "0") == "1"
+        self.engine_skip_broken = get_db_setting("engine_skip_broken", "1") == "1"
+        self.identity_profile = None
+        self._v14_labels = []
+        self._sitedb_busy = False
+        threading.Thread(target=SITE_REGISTRY.ensure_loaded, daemon=True).start()
+
+    def _v14_toggle_row(self, parent, key, value):
+        S = UIKit.S
+        row = self._frame(parent, "card")
+        row.pack(fill=tk.X, pady=(S(7), 0))
+        var = tk.BooleanVar(value=value)
+        ToggleSwitch(row, var, surface="card").pack(side=tk.RIGHT)
+        lbl = self._label(row, self.tr(key), bg="card", fg="fg", size=9, anchor="w", justify=tk.LEFT, wraplength=S(400))
+        lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._v14_labels.append((lbl, key))
+        return var
+
+    def _v14_settings_sections(self, grid):
+        S = UIKit.S
+        sec = self._settings_section(grid, 2, 0, "sec_intel", "sec_intel_sub", "chart", "cyan")
+        two = self._frame(sec, "card")
+        two.pack(fill=tk.X)
+        two.columnconfigure(0, weight=1, uniform="eng")
+        two.columnconfigure(1, weight=1, uniform="eng")
+        wrow = self._frame(two, "card")
+        wrow.grid(row=0, column=0, sticky="ew", padx=(0, S(8)))
+        lbl = self._label(wrow, self.tr("set_workers"), bg="card", fg="fg", size=9, weight="semibold", anchor="w")
+        lbl.pack(anchor="w", pady=(0, S(6)))
+        self._v14_labels.append((lbl, "set_workers"))
+        self.workers_combo = self._combo(wrow, ENGINE_WORKER_OPTIONS, width=10)
+        self.workers_combo.set(str(self.engine_workers))
+        self.workers_combo.pack(anchor="w", fill=tk.X)
+        trow = self._frame(two, "card")
+        trow.grid(row=0, column=1, sticky="ew")
+        lbl = self._label(trow, self.tr("set_timeout"), bg="card", fg="fg", size=9, weight="semibold", anchor="w")
+        lbl.pack(anchor="w", pady=(0, S(6)))
+        self._v14_labels.append((lbl, "set_timeout"))
+        self.timeout_combo = self._combo(trow, ENGINE_TIMEOUT_OPTIONS, width=10)
+        self.timeout_combo.set(str(int(self.engine_timeout)))
+        self.timeout_combo.pack(anchor="w", fill=tk.X)
+        self._frame(sec, "card", height=S(6)).pack(fill=tk.X)
+        self.var_engine_intel = self._v14_toggle_row(sec, "set_intel", self.engine_intel)
+        self.var_engine_pivot = self._v14_toggle_row(sec, "set_pivot", self.engine_pivot)
+        self.var_engine_recursive = self._v14_toggle_row(sec, "set_recursive", self.engine_recursive)
+        self.var_engine_avatars = self._v14_toggle_row(sec, "set_avatars", self.engine_avatars)
+        self.var_engine_skip = self._v14_toggle_row(sec, "set_skip_broken", self.engine_skip_broken)
+        self.var_engine_nsfw = self._v14_toggle_row(sec, "set_nsfw", self.engine_nsfw)
+
+        sec = self._settings_section(grid, 2, 1, "sec_sitedb", "sec_sitedb_sub", "world", "purple")
+        self.lbl_sitedb_status = self._label(sec, "…", bg="card", fg="fg", size=10, weight="semibold", anchor="w", justify=tk.LEFT)
+        self.lbl_sitedb_status.pack(anchor="w", fill=tk.X, pady=(S(4), S(10)))
+        brow = self._frame(sec, "card")
+        brow.pack(fill=tk.X)
+        self.btn_sync_db = ModernButton(brow, text=self.tr("btn_sync_db"), icon="download", variant="primary",
+                                        surface="card", command=self.sync_site_databases)
+        self.btn_sync_db.pack(side=tk.LEFT)
+        self.btn_calibrate = ModernButton(brow, text=self.tr("btn_calibrate"), icon="check", variant="secondary",
+                                          icon_color="green", surface="card", command=self.calibrate_site_databases)
+        self.btn_calibrate.pack(side=tk.LEFT, padx=(S(8), 0))
+        self.lbl_sitedb_progress = self._label(sec, "", bg="card", fg="muted", size=9, anchor="w", justify=tk.LEFT,
+                                               wraplength=S(460))
+        self.lbl_sitedb_progress.pack(anchor="w", fill=tk.X, pady=(S(10), 0))
+        self.lbl_sitedb_hint = self._settings_hint(sec, "sitedb_hint")
+        self.root.after(600, self._refresh_sitedb_status)
+
+    def _refresh_sitedb_status(self):
+        if not SITE_REGISTRY.loaded:
+            self.root.after(500, self._refresh_sitedb_status)
+            return
+        ts = SITE_REGISTRY.synced_at
+        when = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else self.tr("sitedb_never")
+        if not ts and SITE_REGISTRY.bundle_date:
+            when += f" ({SITE_REGISTRY.bundle_date})"
+        text = self.tr("sitedb_status").format(b=len(OSINT_SITE_CATALOG), s=SITE_REGISTRY.external_count("sherlock"),
+                                               m=SITE_REGISTRY.external_count("maigret"), t=when)
+        if hasattr(self, "lbl_sitedb_status"):
+            self.lbl_sitedb_status.config(text=text)
+        self.update_scope_info_label(max(0, self.scope_preset_combo.current()))
+
+    def _v14_save_settings(self):
+        try:
+            self.engine_workers = int(self.workers_combo.get())
+        except (TypeError, ValueError):
+            self.engine_workers = 32
+        try:
+            self.engine_timeout = float(self.timeout_combo.get())
+        except (TypeError, ValueError):
+            self.engine_timeout = 6.0
+        set_db_setting("engine_workers", str(self.engine_workers))
+        set_db_setting("engine_timeout", str(int(self.engine_timeout)))
+        for attr, var, key in (("engine_intel", self.var_engine_intel, "engine_intel"),
+                               ("engine_pivot", self.var_engine_pivot, "engine_pivot"),
+                               ("engine_recursive", self.var_engine_recursive, "engine_recursive"),
+                               ("engine_avatars", self.var_engine_avatars, "engine_avatars"),
+                               ("engine_skip_broken", self.var_engine_skip, "engine_skip_broken"),
+                               ("engine_nsfw", self.var_engine_nsfw, "engine_nsfw")):
+            setattr(self, attr, bool(var.get()))
+            set_db_setting(key, "1" if var.get() else "0")
+
+    def _v14_apply_language(self):
+        for widget, key in self._v14_labels:
+            try:
+                widget.config(text=self.tr(key))
+            except tk.TclError:
+                pass
+        for attr, key in (("btn_sync_db", "btn_sync_db"), ("btn_calibrate", "btn_calibrate"), ("identity_btn", "btn_identity")):
+            if hasattr(self, attr):
+                getattr(self, attr).config(text=self.tr(key))
+        if hasattr(self, "lbl_sitedb_hint"):
+            self.lbl_sitedb_hint.config(text=self.tr("sitedb_hint"))
+        self._refresh_sitedb_status()
+
+    # ── site databases ──────────────────────────────────────────────────────
+    def _set_sitedb_busy(self, busy):
+        self._sitedb_busy = busy
+        for b in (self.btn_sync_db, self.btn_calibrate):
+            b.configure(state=tk.DISABLED if busy else tk.NORMAL)
+
+    def sync_site_databases(self):
+        if self._sitedb_busy or self.scan_in_progress:
+            return
+        self._set_sitedb_busy(True)
+
+        def progress(label):
+            self.safe_after(0, lambda: self.lbl_sitedb_progress.config(text=self.tr("sync_running").format(label), fg=self.palette["amber"]))
+
+        def worker():
+            try:
+                s_count, m_count, merged = SITE_REGISTRY.sync(session=get_session(), progress=progress)
+                msg = self.tr("sync_done").format(s_count, m_count, merged + len(OSINT_SITE_CATALOG))
+                self.safe_after(0, lambda: self.lbl_sitedb_progress.config(text=msg, fg=self.palette["green"]))
+                self.safe_after(0, self.toast, msg, "success")
+            except RuntimeError as e:
+                err = self.tr("sync_failed").format(e)
+                self.safe_after(0, lambda: self.lbl_sitedb_progress.config(text=err, fg=self.palette["red"]))
+            finally:
+                self.safe_after(0, self._set_sitedb_busy, False)
+                self.safe_after(0, self._refresh_sitedb_status)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def calibrate_site_databases(self):
+        if self._sitedb_busy or self.scan_in_progress:
+            return
+        names = SITE_REGISTRY.tier("max", include_nsfw=self.engine_nsfw, skip_broken=False)
+        testable = [n for n in names if (SITE_REGISTRY.get(n) or {}).get("tc")]
+        if not testable:
+            return
+        if not messagebox.askyesno(self.tr("btn_calibrate"), self.tr("calib_confirm").format(len(testable)), parent=self.root):
+            return
+        self._set_sitedb_busy(True)
+        cancel = self.cancel_event
+
+        def progress(done, total, ok, bad):
+            txt = self.tr("calib_running").format(done, total, ok, bad)
+            self.safe_after(0, lambda: self.lbl_sitedb_progress.config(text=txt, fg=self.palette["amber"]))
+
+        def worker():
+            try:
+                ok, bad = calibrate_sites(testable, progress=progress, cancel_event=cancel,
+                                          workers=max(16, self.engine_workers), timeout=max(6.0, self.engine_timeout))
+                msg = self.tr("calib_done").format(ok, bad)
+                self.safe_after(0, lambda: self.lbl_sitedb_progress.config(text=msg, fg=self.palette["green"]))
+                self.safe_after(0, self.toast, msg, "success")
+            finally:
+                self.safe_after(0, self._set_sitedb_busy, False)
+                self.safe_after(0, self._refresh_sitedb_status)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ── scanning ────────────────────────────────────────────────────────────
+    def _register_result(self, item, local_results, counters, current_scan_id):
+        local_results.append(item)
+        score = get_conf_score(item)
+        if score > 0:
+            p_key = (item[0], item[1].lower())
+            if isinstance(item, ScanResult):
+                item.is_pinned = True
+                with self.state_lock:
+                    self.pinned_results[p_key] = item
+            else:
+                item = (item[0], item[1], item[2], f"📌 {item[3]}")
+                with self.state_lock:
+                    self.pinned_results[p_key] = item
+        elif score == 0:
+            counters["nf"] += 1
+        else:
+            counters["err"] += 1
+        if current_scan_id == self.scan_id:
+            self.safe_after(0, self.insert_single_result, item)
+
+    def _probe_task(self, platform, user, limiter, want_intel=True, cancel=None):
+        cancel = cancel or self.cancel_event  # the event of the scan that queued this task
+        if cancel.is_set():
+            return None
+        with limiter.slot(platform):
+            if cancel.is_set():
+                return None
+            if platform == "Roblox":
+                return check_roblox_bulk(([user], None, cancel, self.pacer))
+            if platform == "Instagram":
+                return check_instagram_profile(user, None, cancel, self.pacer)
+            if platform == "TikTok":
+                return check_tiktok_profile(user, None, cancel, self.pacer)
+            if platform == "Twitter (X)":
+                return check_twitter_profile(user, None, cancel, self.pacer, self.cooldowns, self.twitter_bearer_token)
+            if platform == "YouTube":
+                return check_youtube_profile(user, None, cancel, self.pacer)
+            if platform == "Steam":
+                return check_steam_profile(user, None, cancel, self.pacer)
+            if platform == "GitHub":
+                return check_github_profile(user, None, cancel, self.pacer, deep=True)
+            return probe_site_any(platform, user, None, cancel, self.pacer, self.engine_timeout, want_intel=want_intel)
+
+    def _run_global_scan(self, base_username, target_platforms, refresh, current_scan_id):
+        """Wide Sherlock / Maigret style scan: one worker pool, per-host limits, throttled UI updates."""
+        u_targets = [base_username]
+        if refresh:
+            vars_list = generate_variations(base_username, platform=None, refresh_mode=True, exclude_set={base_username.lower()}, budget=5)
+            if vars_list:
+                u_targets = [base_username] + [v for v in vars_list if v.lower() != base_username.lower()][:2]
+        self.platform_stats = {p: {"total": len(u_targets), "done": 0} for p in target_platforms}
+        total_tasks = len(target_platforms) * len(u_targets)
+        self._ps_total, self._ps_done = total_tasks, 0
+        self.safe_after(0, self.update_platform_status)
+        counters = {"nf": 0, "err": 0}
+        local_results = []
+        cancel = self.cancel_event
+        limiter = HostLimiter(per_host=2)
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=max(4, self.engine_workers))
+        self.active_executors = [executor]
+        futures = {}
+        for user in u_targets:
+            for p in target_platforms:
+                if self.cancel_event.is_set() or current_scan_id != self.scan_id:
+                    break
+                futures[executor.submit(self._probe_task, p, user, limiter, self.engine_intel, cancel)] = (p, user)
+        self.active_futures = list(futures)
+        completed, last_ui = 0, 0.0
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                if self.cancel_event.is_set() or current_scan_id != self.scan_id:
+                    break
+                plat, _user = futures[future]
+                try:
+                    res = future.result()
+                except Exception:
+                    res = None
+                if res:
+                    for item in (res if isinstance(res, list) else [res]):
+                        self._register_result(item, local_results, counters, current_scan_id)
+                self.platform_stats[plat]["done"] += 1
+                completed += 1
+                self._ps_done = completed
+                now = time.monotonic()
+                if current_scan_id == self.scan_id and (now - last_ui >= 0.15 or completed == total_tasks):
+                    last_ui = now
+                    pct = (completed / total_tasks) * 100 if total_tasks else 0
+                    self.safe_after(0, self.update_dashboard_metrics, completed, len(self.pinned_results), counters["nf"], counters["err"], pct)
+                    self.safe_after(0, self.update_platform_status)
+        finally:
+            try:
+                executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+        return local_results, counters["nf"], counters["err"]
+
+    def _retry_transient(self, local_results, current_scan_id):
+        transient = {ScanStatus.RATE_LIMITED, ScanStatus.TIMEOUT, ScanStatus.CONNECTION_ERROR, ScanStatus.UNVERIFIED}
+        targets = [r for r in local_results if isinstance(r, ScanResult) and r.status in transient
+                   and r.platform not in SUPPORTED_PLATFORMS][:300]
+        if not targets:
+            return
+        alt_uas = [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:129.0) Gecko/20100101 Firefox/129.0",
+        ]
+        time.sleep(0.8)
+        cancel = self.cancel_event
+
+        def retry(item):
+            if self.cancel_event.is_set() or current_scan_id != self.scan_id:
+                return item, None
+            meta = SITE_REGISTRY.get(item.platform)
+            if not meta:
+                return item, None
+            retry_meta = dict(meta)
+            retry_meta["headers"] = dict(meta.get("headers") or {}, **{
+                "User-Agent": random.choice(alt_uas),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
+            try:
+                return item, probe_site_any(retry_meta, item.username, session=get_thread_session(), cancel_event=cancel,
+                                            pacer=self.pacer, timeout=self.engine_timeout + 1.5, want_intel=self.engine_intel)
+            except Exception:
+                return item, None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(4, self.engine_workers // 2)) as ex:
+            for item, retried in ex.map(retry, targets):
+                if not retried or retried.status in transient:
+                    continue
+                retried.candidate_reason = item.candidate_reason
+                try:
+                    local_results[local_results.index(item)] = retried
+                except ValueError:
+                    local_results.append(retried)
+                if get_conf_score(retried) > 0:
+                    retried.is_pinned = True
+                    with self.state_lock:
+                        self.pinned_results[(retried.platform, retried.username.lower())] = retried
+                if current_scan_id == self.scan_id:
+                    self.safe_after(0, self.insert_single_result, retried)
+
+    def _set_status_async(self, text, color="accent"):
+        self.safe_after(0, lambda: self.status_label.config(text=text, fg=self.palette.get(color, self.palette["accent"])))
+
+    def _v14_post_scan(self, local_results, base_username, target_platforms, current_scan_id):
+        """Pivots, recursive search, avatar correlation and the identity profile (runs in the scan thread)."""
+        cancel = self.cancel_event
+
+        def alive():
+            return not cancel.is_set() and current_scan_id == self.scan_id
+
+        clusters = []
+        if alive() and self.engine_pivot:
+            scanned = {(r[0], r[1].lower()) for r in local_results}
+            targets, new_users = collect_pivots(local_results, scanned)
+            targets = targets[:40]
+            limiter = HostLimiter(per_host=2)
+            counters = {"nf": 0, "err": 0}
+            if targets:
+                self._set_status_async(self.tr("status_pivot").format(len(targets)), "cyan")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, self.engine_workers)) as ex:
+                    futs = {ex.submit(self._probe_task, site, user, limiter, True, cancel): (site, user, src) for site, user, src in targets}
+                    for fut in concurrent.futures.as_completed(futs):
+                        if not alive():
+                            break
+                        site, user, src = futs[fut]
+                        try:
+                            res = fut.result()
+                        except Exception:
+                            res = None
+                        for item in (res if isinstance(res, list) else [res] if res else []):
+                            if isinstance(item, ScanResult):
+                                item.candidate_reason = self.tr("candidate_pivot").format(src)
+                                item.intel = dict(item.intel or {}, pivot_from=src)
+                            if get_conf_score(item) > 0:
+                                self._register_result(item, local_results, counters, current_scan_id)
+            if alive() and self.engine_recursive and new_users:
+                rec_users = [u for u in new_users if u.lower() != base_username.lower()][:2]
+                rec_sites = [p for p in target_platforms if p not in SUPPORTED_PLATFORMS][:600]
+                for user in rec_users:
+                    if not alive() or not rec_sites:
+                        break
+                    src = next((r.platform for r in local_results if isinstance(r, ScanResult)
+                                and any(l.get("username", "").lower() == user.lower() for l in (r.intel or {}).get("links", []))), "?")
+                    self._set_status_async(self.tr("status_recursive").format(user, len(rec_sites)), "cyan")
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=max(4, self.engine_workers)) as ex:
+                        futs = {ex.submit(self._probe_task, site, user, limiter, self.engine_intel, cancel): site for site in rec_sites}
+                        for fut in concurrent.futures.as_completed(futs):
+                            if not alive():
+                                break
+                            try:
+                                item = fut.result()
+                            except Exception:
+                                item = None
+                            if isinstance(item, ScanResult) and get_conf_score(item) > 0:
+                                item.candidate_reason = self.tr("candidate_recursive").format(src)
+                                self._register_result(item, local_results, counters, current_scan_id)
+        if alive() and self.engine_avatars:
+            self._set_status_async(self.tr("status_avatars"), "cyan")
+            try:
+                clusters = correlate_avatars(local_results, cancel_event=cancel)
+            except Exception:
+                clusters = []
+        if alive():
+            self.identity_profile = build_identity_profile(local_results, clusters)
+        SITE_REGISTRY.save_health()
+
+    # ── identity profile dialog ─────────────────────────────────────────────
+    def show_identity_profile(self):
+        prof = self.identity_profile
+        if not prof or not prof.get("accounts"):
+            if self.last_results:
+                prof = self.identity_profile = build_identity_profile(self.last_results)
+            if not prof or not prof.get("accounts"):
+                messagebox.showinfo(self.tr("identity_title"), self.tr("identity_empty"), parent=self.root)
+                return
+        S = UIKit.S
+        p = self.palette
+        win = tk.Toplevel(self.root)
+        win.title(f"{self.tr('identity_title')} · @{self.last_target_username}")
+        win.configure(bg=p["bg"])
+        win.geometry(f"{S(760)}x{S(640)}")
+        win.minsize(S(520), S(420))
+        win.transient(self.root)
+        self.apply_windows_titlebar(win)
+        top = tk.Frame(win, bg=p["bg"])
+        top.pack(fill=tk.X, padx=S(20), pady=(S(18), S(8)))
+        tk.Label(top, text=f"@{self.last_target_username}", bg=p["bg"], fg=p["fg"], font=UIKit.font(16, "semibold")).pack(anchor="w")
+        tk.Label(top, text=self.tr("id_accounts").format(prof["accounts"], prof["confirmed"], prof["suspicious"]),
+                 bg=p["bg"], fg=p["muted"], font=UIKit.font(10)).pack(anchor="w", pady=(S(2), 0))
+        btns = tk.Frame(win, bg=p["bg"])
+        btns.pack(fill=tk.X, side=tk.BOTTOM, padx=S(20), pady=S(14))
+        txt = tk.Text(win, bg=p["card"], fg=p["fg"], relief=tk.FLAT, wrap=tk.WORD, padx=S(18), pady=S(14),
+                      font=UIKit.font(10), highlightthickness=1, highlightbackground=p["border"], cursor="arrow")
+        txt.pack(fill=tk.BOTH, expand=True, padx=S(20))
+        txt.tag_configure("h", foreground=p["accent"], font=UIKit.font(9, "semibold"), spacing1=S(12), spacing3=S(4))
+        txt.tag_configure("dim", foreground=p["muted"])
+        txt.tag_configure("link", foreground=p["cyan"], underline=True)
+        txt.tag_configure("warn", foreground=p["amber"], font=UIKit.font(9))
+        link_targets = {}
+
+        def add_link(label, url):
+            tag = f"lk{len(link_targets)}"
+            link_targets[tag] = url
+            txt.insert(tk.END, label, ("link", tag))
+            txt.tag_bind(tag, "<Button-1>", lambda _e, u=url: open_url_clean_session(u))
+            txt.tag_bind(tag, "<Enter>", lambda _e: txt.config(cursor="hand2"))
+            txt.tag_bind(tag, "<Leave>", lambda _e: txt.config(cursor="arrow"))
+
+        def section(key, rows, fmt):
+            txt.insert(tk.END, self.tr(key) + "\n", "h")
+            if not rows:
+                txt.insert(tk.END, self.tr("id_none") + "\n", "dim")
+                return
+            for row in rows:
+                fmt(row)
+
+        section("id_names", prof["names"], lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  ({', '.join(r[1])})\n", "dim")))
+        section("id_emails", prof.get("emails", []), lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  ({'; '.join(r[1])})\n", "dim")))
+        if prof.get("ssh_keys"):
+            section("id_ssh", prof["ssh_keys"], lambda r: (txt.insert(tk.END, f"• {r[1]} {r[0]}"), txt.insert(tk.END, f"  ({r[2]})\n", "dim")))
+        section("id_locations", prof["locations"], lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  ({', '.join(r[1])})\n", "dim")))
+        section("id_usernames", prof["usernames"], lambda r: (txt.insert(tk.END, f"• @{r[0]}"), txt.insert(tk.END, f"  ×{r[1]}\n", "dim")))
+        section("id_categories", prof["categories"], lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  {r[1]}\n", "dim")))
+        section("id_avatars", prof["avatar_clusters"], lambda r: txt.insert(tk.END, "• " + "  ↔  ".join(f"{pl} (@{u})" for pl, u in r) + "\n"))
+        section("id_links", prof["links"], lambda r: (txt.insert(tk.END, f"• {r['site']} @{r['username']}  "), add_link(r["url"], r["url"]),
+                                                       txt.insert(tk.END, f"  ← {r['source']}\n", "dim")))
+        section("id_websites", prof["websites"], lambda r: (txt.insert(tk.END, "• "), add_link(r, r), txt.insert(tk.END, "\n")))
+        section("id_created", prof["created"], lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  ({r[1]})\n", "dim")))
+        section("id_bios", prof["bios"], lambda r: (txt.insert(tk.END, f"• {r[0]}"), txt.insert(tk.END, f"  ({r[1]})\n", "dim")))
+        txt.insert(tk.END, "\n" + self.tr("id_disclaimer") + "\n", "warn")
+        txt.config(state=tk.DISABLED)
+
+        def copy_text():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(txt.get("1.0", tk.END).strip())
+            self.toast("✓ " + self.tr("id_copy"), "success")
+
+        ModernButton(btns, text=self.tr("id_copy"), icon="copy", variant="secondary", surface="bg", command=copy_text).pack(side=tk.RIGHT)
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.focus_set()
+
+    # ── detail drawer: profile intelligence ─────────────────────────────────
+    def _detail_intel_section(self, body, res, field_fn):
+        S = UIKit.S
+        p = self.palette
+        intel = res.intel or {}
+        if not intel:
+            return
+        tk.Frame(body, bg=p["border"], height=1).pack(fill=tk.X, pady=(S(10), S(6)))
+        tk.Label(body, text=self.tr("detail_intel"), bg=p["card"], fg=p["accent"], font=UIKit.font(8, "semibold"),
+                 anchor="w").pack(anchor="w", pady=(S(4), S(4)))
+        if intel.get("avatar"):
+            holder = tk.Label(body, bg=p["card"], text="", anchor="w")
+            holder.pack(anchor="w", pady=(S(2), S(6)))
+            self._load_avatar_async(holder, intel["avatar"])
+        if intel.get("confidence_pct"):
+            field_fn("detail_confidence", f"%{intel['confidence_pct']}")
+        field_fn("detail_name", intel.get("name") or intel.get("og_title"))
+        field_fn("detail_bio", intel.get("bio"))
+        field_fn("detail_location", intel.get("location"))
+        if intel.get("followers") not in (None, ""):
+            field_fn("detail_followers", f"{intel['followers']:,}" if isinstance(intel["followers"], int) else intel["followers"])
+        field_fn("detail_created", intel.get("created"))
+        field_fn("detail_company", intel.get("company") or intel.get("job"))
+        field_fn("detail_website", intel.get("website"), mono=True, fg="accent_text")
+        if intel.get("github_id"):
+            field_fn("detail_github_id", f"{intel['github_id']} · {intel.get('account_type', 'User')}", mono=True)
+        if intel.get("public_repos") not in (None, ""):
+            field_fn("detail_repos", f"{intel['public_repos']} · " + ", ".join(intel.get("top_repos", [])[:3]))
+        if intel.get("languages"):
+            field_fn("detail_langs", ", ".join(intel["languages"]))
+        if intel.get("emails"):
+            field_fn("detail_emails", "\n".join(f"{e['email']}  ({', '.join(e.get('sources', [])[:2])})" for e in intel["emails"][:6]),
+                     mono=True, fg="cyan")
+        if intel.get("ssh_keys"):
+            field_fn("detail_ssh", "\n".join(f"{k['type']} {k['fp'][:30]}…" for k in intel["ssh_keys"][:4]), mono=True)
+        if intel.get("avatar_match"):
+            field_fn("detail_intel", self.tr("detail_avatar_match").format(", ".join(intel["avatar_match"])), fg="cyan")
+        field_fn("detail_pivot_from", intel.get("pivot_from"))
+        if getattr(res, "source", ""):
+            field_fn("detail_source", res.source.capitalize())
+        links = intel.get("links") or []
+        if links:
+            tk.Label(body, text=self.tr("detail_links"), bg=p["card"], fg=p["dim"], font=UIKit.font(8, "semibold"),
+                     anchor="w").pack(anchor="w", pady=(S(6), 0))
+            for link in links[:12]:
+                lb = tk.Label(body, text=f"↗ {link['site']} · @{link['username']}", bg=p["card"], fg=p["cyan"], cursor="hand2",
+                              font=UIKit.font(9, "underline"), anchor="w")
+                lb.pack(anchor="w", pady=(S(1), 0))
+                lb.bind("<Button-1>", lambda _e, u=link["url"]: open_url_clean_session(u))
+
+    def _load_avatar_async(self, holder, url):
+        size = UIKit.S(72)
+
+        def worker():
+            try:
+                sess = get_thread_session()
+                r = sess.get(url, headers={"User-Agent": random.choice(USER_AGENTS), "Accept": "image/*"}, timeout=6, stream=True)
+                if r.status_code != 200:
+                    r.close()
+                    return
+                data = b"".join(_iter_capped(r, 1_500_000))
+                with Image.open(io.BytesIO(data)) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGBA")
+                    im.thumbnail((size, size), Image.Resampling.LANCZOS)
+                    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+                    canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
+                    mask = Image.new("L", (size * 4, size * 4), 0)
+                    from PIL import ImageDraw
+                    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=size * 4 // 5, fill=255)
+                    canvas.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
+                    final = canvas.copy()
+            except Exception:
+                return
+
+            def apply():
+                try:
+                    if holder.winfo_exists():
+                        photo = ImageTk.PhotoImage(final)
+                        holder.configure(image=photo)
+                        holder.image = photo
+                except tk.TclError:
+                    pass
+            self.safe_after(0, apply)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     @staticmethod
     def _tag_for_score(score):
         return {3: "high_conf", 2: "med_conf", 1: "low_conf", 0: "not_found", -4: "unverified_status",
                 -1: "rate_limited", -3: "blocked_status"}.get(score, "error_status" if score < 0 else "high_conf")
+
+
+# Calibrated Sherlock + Maigret snapshot (zlib + base64 JSON), generated by the build tooling.
+EMBEDDED_SITE_SNAPSHOT = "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"
 
 
 if __name__ == "__main__":

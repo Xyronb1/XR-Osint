@@ -27,10 +27,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $venv = Join-Path $root ".venv-build"
 $py = Join-Path $venv "Scripts\python.exe"
 $icon = Join-Path $root "assets\xr_osint.ico"
+$sites = Join-Path $root "assets\xr_sites.json.gz"
 $entry = Join-Path $root "xr_osint.pyw"
 $dist = Join-Path $root "dist"
 
-foreach ($required in @($icon, $entry, (Join-Path $PSScriptRoot "version_info.txt"))) {
+foreach ($required in @($icon, $sites, $entry, (Join-Path $PSScriptRoot "version_info.txt"))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing file: $required" }
 }
 
@@ -52,6 +53,7 @@ $excludeArgs = $excluded | ForEach-Object { @("--exclude-module", $_) }
     --icon $icon `
     --version-file (Join-Path $PSScriptRoot "version_info.txt") `
     --add-data "$icon;." `
+    --add-data "$sites;." `
     --collect-all pillow_heif `
     @excludeArgs `
     --distpath $dist `

@@ -2,6 +2,27 @@
 
 All notable changes to XR Osint. Versions follow the app's own numbering.
 
+## v14.0 — 2026-12-05
+
+### Added
+- **GitHub as a core platform** with its own variation rules (letters, digits, single hyphens) and checker: profile page verification, numeric GitHub ID, profile fields, top repositories and languages, **e-mail addresses from commits and GPG keys**, and SSH key fingerprints. E-mails and keys also appear in the identity profile and exports. An optional `GITHUB_TOKEN` environment variable raises the API limit.
+- **Intelligence engine** with the Sherlock and Maigret site databases (both MIT) converted into one registry: 15,127 sites. 4,231 gave a definite answer in the bundled live calibration; 3,234 passed and 969 that failed are skipped by default. New scan tiers: **Sherlock**, **Mega** (Sherlock + Maigret sites ranked in the top 100k) and **Maximum** (every site).
+- **Self-validating probe**: every positive hit is re-checked against a random canary handle. Sites that report made-up handles as existing are discarded as soft-404 instead of shown as found.
+- **Site calibration** (Settings → Site Databases): each site's known-claimed handle must be found and a random handle must be missing; broken sites are skipped automatically. Results are kept between runs.
+- **Site database sync**: pulls the latest Sherlock and Maigret data from GitHub on demand.
+- **Profile data extraction** from found pages: display name, bio, location, avatar, followers, join date and website, read from Open Graph / Twitter meta tags, JSON-LD, schema.org microdata and JSON APIs.
+- **Link pivots**: accounts linked from a profile are verified on their own site; strongly linked new handles (seen on 2+ profiles or resembling the target) get a recursive scan.
+- **Avatar correlation**: profile pictures are compared with perceptual hashes (dHash + aHash) and matching clusters across platforms are reported.
+- **Identity profile** dialog and export section: names, locations, bios, websites, join dates, linked accounts and avatar clusters merged across every found account.
+- **Photo deep intel**: SHA-1 / pHash / dHash / aHash, dominant colours, **Error Level Analysis heatmap** with block statistics, embedded strings (URLs, e-mails, file paths, OS user names, document IDs, editor signatures), device fingerprint and crop factor, **Plus Code**, NOAA **sun elevation** at the capture time and place (flags a bright photo "taken at night") and a time-zone consistency check.
+- Photo panel: **Load from URL**, **Bing** and **TinEye** reverse search (the image URL is used directly, nothing is uploaded) and an **ELA viewer**.
+- Settings for parallel workers (8–64), request timeout, NSFW sites, profile data, pivots, recursive search, avatar matching and skipping broken sites.
+
+### Changed
+- Global scans run on a host-aware thread pool (one slow host can't stall the scan) and stop cleanly when cancelled, even while a new scan starts.
+- Streamed page reads have a hard total deadline, so a slow-drip server can no longer pin a worker.
+- HTML / TXT / JSON exports include the extracted profile data and the identity profile.
+
 ## v13.1 — 2026-11-27
 
 ### Fixed

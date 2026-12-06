@@ -15,11 +15,11 @@
 
 <br /><br />
 
-<a href="../../releases/latest"><img src="https://img.shields.io/badge/release-v13.1-000000?style=flat-square&logo=github&logoColor=white" alt="Latest release v13.1" /></a>
+<a href="../../releases/latest"><img src="https://img.shields.io/badge/release-v14.0-000000?style=flat-square&logo=github&logoColor=white" alt="Latest release v14.0" /></a>
 <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-000000?style=flat-square&logo=windows&logoColor=white" alt="Platform" />
 <img src="https://img.shields.io/badge/python-3.10%2B-000000?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+" />
 <img src="https://img.shields.io/badge/GUI-Tkinter-000000?style=flat-square" alt="Tkinter" />
-<img src="https://img.shields.io/badge/sites-71%20%2B%206%20core-000000?style=flat-square" alt="71 catalog sites + 6 core platforms" />
+<img src="https://img.shields.io/badge/sites-15k%2B-000000?style=flat-square" alt="15,127 sites (Sherlock + Maigret + built-in)" />
 <img src="https://img.shields.io/badge/UI-EN%20%7C%20TR%20%7C%20RU-000000?style=flat-square" alt="Languages" />
 <img src="https://img.shields.io/badge/license-MIT-000000?style=flat-square" alt="MIT License" />
 
@@ -44,13 +44,14 @@
 <br />
 
 > [!NOTE]
-> **New in v13.1:** a signature **XR** icon in white on black, a footer that no longer overlaps on long status messages, and a fully redesigned interface with a sidebar, rounded cards, platform badges, a live progress ring and a result detail drawer. See [the changelog](CHANGELOG.md).
+> **New in v14.0:** an intelligence engine with **15,127 sites** from the Sherlock and Maigret databases, a canary self-check on every hit, live site calibration, profile data extraction, link pivots with recursive search, avatar matching, a merged **identity profile**, and deep photo intel (ELA heatmap, perceptual hashes, embedded strings, sun position, Plus Code). See [the changelog](CHANGELOG.md).
 
 ## Why XR Osint?
 
 Username OSINT usually means juggling a terminal tool for usernames, another one for EXIF, a map tab and a spreadsheet. XR Osint puts the whole loop in one native Windows app:
 
 - **It guesses like a human.** A target rarely uses the same handle everywhere. XR Osint generates realistic variations (`john_doe`, `johndoe`, `j.doe`, `jdoe_`, vowel drops, swapped tokens…), respecting every platform's own username rules, and checks them all.
+- **It searches everywhere.** 15,127 sites from the Sherlock and Maigret databases plus 77 hand-tuned checkers, live-tested against a known account and a random name, so broken sites are skipped, and every hit is re-checked with a canary handle.
 - **It refuses to lie to you.** Every probe ends in one of eleven explicit states. A login wall is *Unverified*, not *Not found*. A 403 is *Access denied*, not *Missing*. Soft-404 pages are caught by comparing the target against a random "canary" handle.
 - **It reads photos like a forensic tool.** Beyond EXIF and GPS it parses the raw JPEG/PNG/WebP structure: quantization tables, compression quality, ICC profiles, XMP edit history, embedded thumbnails, appended ZIP payloads and AI / C2PA markers.
 - **Everything stays local.** Results live in a local SQLite file. Tokens are encrypted with Windows DPAPI. Nothing is uploaded unless you explicitly confirm a visual search.
@@ -64,9 +65,12 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 <td width="50%" valign="top">
 
 ### Username scan
-- **Core 6 mode**: Instagram, TikTok, Twitter (X), YouTube, Steam and Roblox, each with a dedicated checker
+- **Core mode**: Instagram, TikTok, Twitter (X), YouTube, Steam, Roblox and **GitHub**, each with a dedicated checker and its own username variations
 - **Variation engine**: 60 / 180 / 450 candidates (Quick / Standard / Deep), per-platform length and character rules
-- **Global mode**: 71 catalog sites in 5 categories (Tech, Social, Gaming, Creative, Identity)
+- **Global mode**: 71 hand-tuned catalog sites in 5 categories, plus the **Sherlock**, **Mega** (top-100k Maigret sites) and **Maximum** tiers: up to 15,127 sites
+- **Canary self-check** on every hit and **site calibration** that skips broken sites
+- **Profile data**: name, bio, location, avatar, followers, join date and website from meta tags, JSON-LD, microdata and JSON APIs
+- **Link pivots + recursive search**, **avatar correlation** (perceptual hashes) and a merged **identity profile**
 - **Deep Variations** button: a fresh layer of candidates that skips everything already scanned
 - **Auto cycles**: re-scan every 15–300 s for a set number of rounds
 - **Cross-platform correlation**: flags display names that repeat on 2+ platforms (heuristic, clearly labelled)
@@ -98,6 +102,8 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 - **XMP edit history**, Photoshop 8BIM / IPTC, embedded IFD1 thumbnail with perceptual-hash mismatch check
 - **Timeline audit**: camera clock vs GPS UTC vs file system timestamps
 - Trailing-data / **polyglot detection** (ZIP, RAR, 7z appended after the image)
+- **Deep intel**: SHA-1 / pHash / dHash / aHash, dominant colours, **ELA heatmap**, embedded strings (paths, OS user names, e-mails, URLs), crop factor, **Plus Code**, **sun elevation** and time-zone checks
+- **Load from URL**, Google Lens, Yandex, **Bing** and **TinEye** reverse search
 - **AI / C2PA trace** detection, platform-origin hints from file names (WhatsApp, Telegram, screenshots)
 - HEIC/HEIF support, 100 MB and 50 MP safety limits
 
@@ -176,12 +182,15 @@ flowchart LR
     B -- "Global / category" --> D["Exact handle<br/>(+2 variants on Deep)"]
     C --> E["Adaptive pacer<br/>per-platform interval + jitter<br/>429 back-off · Retry-After"]
     D --> E
-    E --> F["Dedicated checkers<br/>Instagram · TikTok · X<br/>YouTube · Steam · Roblox"]
+    E --> F["Dedicated checkers<br/>Instagram · TikTok · X<br/>YouTube · Steam · Roblox · GitHub"]
     E --> G["Catalog prober<br/>71 sites · 5 layers"]
+    E --> G2["Intelligence engine<br/>Sherlock + Maigret rules<br/>canary self-check"]
     F --> H["Classifier<br/>11 states → confidence score"]
     G --> H
+    G2 --> H
     H --> I["Retry round<br/>transient states only"]
-    I --> J["Correlation<br/>shared display names"]
+    I --> P["Profile data · link pivots<br/>recursive search · avatar hashes"]
+    P --> J["Identity profile<br/>names · places · linked accounts"]
     J --> K[("SQLite history")]
     J --> L["Table · detail drawer<br/>HTML · TXT · JSON · CSV"]
 ```
@@ -200,6 +209,7 @@ flowchart LR
 | YouTube | `@handle` channel page with a consent cookie |
 | Steam | Vanity profile page (`/id/…`) |
 | Roblox | Users API bulk lookup, 50 usernames per request, with a mirror endpoint |
+| GitHub | Profile page (true 404s, reserved routes rejected), then the REST API: numeric ID, profile fields, top repositories and languages, **commit e-mails**, SSH key fingerprints and GPG key user IDs. Set `GITHUB_TOKEN` in the environment to raise the API limit from 60 to 5000 requests per hour |
 
 ### 2. How a catalog site is verified
 
@@ -216,6 +226,15 @@ flowchart TB
 ```
 
 The **canary test** is what kills soft-404s: if a made-up handle returns the same page skeleton as the target, the target is not treated as found.
+
+### 2b. The intelligence engine (Sherlock + Maigret sites)
+
+The Sherlock and Maigret site lists are converted into one rule format (status code, error/presence strings, redirect URL, probe URL, username regex). Each hit then has to survive XR Osint's own checks:
+
+1. **Rule check**: the site's own signal says the profile exists.
+2. **Canary**: the same request for a random handle must come back *not found*. If it is also "found", the site is lying and the hit is discarded as soft-404. If the canary can't be checked, the hit is only *Suspicious* (when the page title names the user) or *Unverified*.
+3. **Calibration** (shipped with the release and re-runnable from Settings): every site's known-claimed handle must be found and a random one missing. Sites that fail are skipped.
+4. **Profile data and pivots**: found pages are mined for name, bio, location, avatar, links to other accounts and join date. Linked accounts are verified on their own site, avatars are compared with perceptual hashes, and everything is merged into one identity profile.
 
 ### 3. Result states and confidence
 
@@ -255,7 +274,7 @@ The file type is chosen from the **magic bytes**, not the extension, so a PNG sa
 
 ### Option 1: Download (recommended)
 
-1. Open the [**latest release**](../../releases/latest) and download `XR-Osint-v13.1-win64.zip`.
+1. Open the [**latest release**](../../releases/latest) and download `XR-Osint-v14.0-win64.zip`.
 2. Unzip it anywhere, for example `%LOCALAPPDATA%\Programs\XR Osint`.
 3. Run `XR Osint.exe`.
 
@@ -291,7 +310,7 @@ The script creates an isolated virtual environment in `.venv-build`, installs th
 ### Scanning a username
 
 1. Type the handle in **Target username** and press <kbd>Enter</kbd> (or <kbd>F5</kbd>).
-2. Pick a **Scope**: *Core 6 (variation mode)* for deep coverage of the six main platforms, *All sites* for a wide sweep of 71 sites, or one category.
+2. Pick a **Scope**: *Core 6 (variation mode)* for deep coverage of the six main platforms, *All sites* for the 71 hand-tuned sites, one category, or the *Sherlock*, *Mega* and *Maximum* tiers for hundreds to thousands of sites.
 3. Pick a **Depth** for Core 6: Quick (60), Standard (180) or Deep (450) candidates per platform.
 4. Watch results stream in. Found profiles are pinned to the top of each group.
 5. Click a result for the **detail drawer**, double-click to open it in a private browser, right-click for more actions.
@@ -457,6 +476,7 @@ No, unless you click **Google Lens** or **Yandex OSINT** and confirm the prompt.
 - [ ] Code-signed release builds
 - [ ] More dedicated checkers (Reddit, GitHub, Twitch) with API-level verification
 - [ ] Batch mode: scan a list of usernames from a file
+- [x] Sherlock + Maigret site databases with self-validation (v14)
 - [ ] Graph view of correlated accounts
 - [ ] Full English translations for the remaining Turkish forensic messages
 - [ ] Optional CLI for headless scans
@@ -492,7 +512,7 @@ Released under the [MIT License](LICENSE). Free to use, modify and share, with t
 
 ## Acknowledgements
 
-Inspired by the open-source OSINT community, especially [Sherlock](https://github.com/sherlock-project/sherlock) and [Maigret](https://github.com/soxoj/maigret). Built on [Pillow](https://github.com/python-pillow/Pillow), [requests](https://github.com/psf/requests), [pillow-heif](https://github.com/bigcat88/pillow_heif) and [ExifRead](https://github.com/ianare/exif-py). Reverse geocoding by [OpenStreetMap Nominatim](https://nominatim.org/) (© OpenStreetMap contributors). Claude logo via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg) (CC0). Claude is a trademark of Anthropic.
+Inspired by the open-source OSINT community, especially [Sherlock](https://github.com/sherlock-project/sherlock) and [Maigret](https://github.com/soxoj/maigret). The site lists of both projects (MIT License) are converted and bundled; their checking rules are re-implemented and extended, not copied as code. Built on [Pillow](https://github.com/python-pillow/Pillow), [requests](https://github.com/psf/requests), [pillow-heif](https://github.com/bigcat88/pillow_heif) and [ExifRead](https://github.com/ianare/exif-py). Reverse geocoding by [OpenStreetMap Nominatim](https://nominatim.org/) (© OpenStreetMap contributors). Claude logo via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg) (CC0). Claude is a trademark of Anthropic.
 
 <div align="center">
 <br />
