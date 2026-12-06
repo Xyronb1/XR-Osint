@@ -6,7 +6,7 @@
 
 <br />
 
-**One window to hunt a username across 70+ sites and to pull every trace out of a photo:<br />EXIF, GPS, edit history, compression fingerprints and hidden payloads.**
+**One window to hunt a username across 15,000+ sites and to pull every trace out of a photo:<br />EXIF, GPS, edit history, compression fingerprints and hidden payloads.**
 
 <br />
 
@@ -130,7 +130,7 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 
 <div align="center">
 
-<img src="assets/screenshots/scan-detail.png" alt="Username scan results with the detail drawer open on a TikTok hit" width="100%" />
+<img src="assets/screenshots/scan-detail.png" alt="Username scan results with the detail drawer open on a GitHub hit" width="100%" />
 
 <sub><b>Username scan:</b> grouped results with platform badges and status dots. Clicking a row opens the detail drawer with the verification rationale and quick actions.</sub>
 
@@ -178,7 +178,7 @@ Username OSINT usually means juggling a terminal tool for usernames, another one
 ```mermaid
 flowchart LR
     A([Target username]) --> B{Scope}
-    B -- "Core 6" --> C["Variation engine<br/>60 · 180 · 450 candidates<br/>per-platform rules"]
+    B -- "Core 7" --> C["Variation engine<br/>60 · 180 · 450 candidates<br/>per-platform rules"]
     B -- "Global / category" --> D["Exact handle<br/>(+2 variants on Deep)"]
     C --> E["Adaptive pacer<br/>per-platform interval + jitter<br/>429 back-off · Retry-After"]
     D --> E
@@ -310,8 +310,8 @@ The script creates an isolated virtual environment in `.venv-build`, installs th
 ### Scanning a username
 
 1. Type the handle in **Target username** and press <kbd>Enter</kbd> (or <kbd>F5</kbd>).
-2. Pick a **Scope**: *Core 6 (variation mode)* for deep coverage of the six main platforms, *All sites* for the 71 hand-tuned sites, one category, or the *Sherlock*, *Mega* and *Maximum* tiers for hundreds to thousands of sites.
-3. Pick a **Depth** for Core 6: Quick (60), Standard (180) or Deep (450) candidates per platform.
+2. Pick a **Scope**: *Core 7 (variation mode)* for deep coverage of the seven main platforms, *All sites* for the 71 hand-tuned sites, one category, or the *Sherlock*, *Mega* and *Maximum* tiers for hundreds to thousands of sites.
+3. Pick a **Depth** for Core 7: Quick (60), Standard (180) or Deep (450) candidates per platform.
 4. Watch results stream in. Found profiles are pinned to the top of each group.
 5. Click a result for the **detail drawer**, double-click to open it in a private browser, right-click for more actions.
 6. **Deep Variations** runs another layer of fresh candidates. **Export** saves the report.
@@ -383,7 +383,7 @@ flowchart TB
     Q[["Thread-safe UI queue<br/>(safe_after → 40 ms pump)"]]
     subgraph Engine["Scan engine · worker threads"]
         VAR["generate_variations"] --> PACE["AdaptivePacer"]
-        PACE --> CHK["check_* (6 platforms)"]
+        PACE --> CHK["check_* (7 platforms)"]
         PACE --> PROBE["probe_catalog_site + canary cache"]
     end
     subgraph Forensics["Photo engine · worker thread"]

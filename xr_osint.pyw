@@ -878,7 +878,7 @@ TRANSLATIONS = {
         "grp_platforms": "Hedef Platformlar",
         "lbl_preset": "Önayar Modu:",
         "preset_options": [
-            "🎯 Core 6 (Varyasyon Modu)",
+            "🎯 Core 7 (Varyasyon Modu)",
             "🌐 Tüm Siteler (60+ Global Tarama)",
             "💻 Yazılım & Geliştirici",
             "💬 Sosyal & Topluluk",
@@ -1042,7 +1042,7 @@ TRANSLATIONS = {
         "grp_platforms": "Target Platforms",
         "lbl_preset": "Scope Preset:",
         "preset_options": [
-            "🎯 Core 6 (Variation Mode)",
+            "🎯 Core 7 (Variation Mode)",
             "🌐 All Sites (60+ Global Scan)",
             "💻 Tech & Coding",
             "💬 Social & Community",
@@ -1206,7 +1206,7 @@ TRANSLATIONS = {
         "grp_platforms": "Целевые платформы",
         "lbl_preset": "Предустановка:",
         "preset_options": [
-            "🎯 Core 6 (Режим вариаций)",
+            "🎯 Core 7 (Режим вариаций)",
             "🌐 Все сайты (60+ глобальный поиск)",
             "💻 Разработка и код",
             "💬 Соцсети и сообщества",
@@ -8333,7 +8333,7 @@ LANG_LABELS = {"TR": "Türkçe (TR)", "EN": "English (EN)", "RU": "Русски�
 V14_TRANSLATIONS = {
     "TR": {
         "preset_options": [
-            "🎯 Core 6 (Varyasyon Modu)", "🌐 Yerleşik Katalog (Elle Ayarlı)", "💻 Yazılım & Geliştirici",
+            "🎯 Core 7 (Varyasyon Modu)", "🌐 Yerleşik Katalog (Elle Ayarlı)", "💻 Yazılım & Geliştirici",
             "💬 Sosyal & Topluluk", "🎮 Oyun & Espor", "🎨 Medya & Yaratıcı", "🪪 Kimlik & Portfolyo",
             "🧬 Sherlock Veritabanı", "🛰️ Mega (Sherlock + Maigret Top)", "☢️ Maksimum (Tüm Veritabanları)",
         ],
@@ -8391,7 +8391,7 @@ V14_TRANSLATIONS = {
     },
     "EN": {
         "preset_options": [
-            "🎯 Core 6 (Variation Mode)", "🌐 Built-in Catalog (Hand-tuned)", "💻 Tech & Coding",
+            "🎯 Core 7 (Variation Mode)", "🌐 Built-in Catalog (Hand-tuned)", "💻 Tech & Coding",
             "💬 Social & Community", "🎮 Gaming & Esports", "🎨 Media & Creative", "🪪 Identity & Portfolio",
             "🧬 Sherlock Database", "🛰️ Mega (Sherlock + Maigret Top)", "☢️ Maximum (All Databases)",
         ],
@@ -8449,7 +8449,7 @@ V14_TRANSLATIONS = {
     },
     "RU": {
         "preset_options": [
-            "🎯 Core 6 (Режим вариаций)", "🌐 Встроенный каталог", "💻 Разработка и код",
+            "🎯 Core 7 (Режим вариаций)", "🌐 Встроенный каталог", "💻 Разработка и код",
             "💬 Соцсети и сообщества", "🎮 Игры и киберспорт", "🎨 Медиа и творчество", "🪪 Профили и портфолио",
             "🧬 База Sherlock", "🛰️ Мега (Sherlock + топ Maigret)", "☢️ Максимум (все базы)",
         ],
