@@ -21,7 +21,7 @@
 <img src="https://img.shields.io/badge/GUI-Tkinter-000000?style=flat-square" alt="Tkinter" />
 <img src="https://img.shields.io/badge/sites-15k%2B-000000?style=flat-square" alt="15,127 sites (Sherlock + Maigret + built-in)" />
 <img src="https://img.shields.io/badge/UI-EN%20%7C%20TR%20%7C%20RU-000000?style=flat-square" alt="Languages" />
-<img src="https://img.shields.io/badge/license-MIT-000000?style=flat-square" alt="MIT License" />
+<img src="https://img.shields.io/badge/license-Apache--2.0-000000?style=flat-square" alt="Apache License 2.0" />
 
 <br /><br />
 
@@ -537,7 +537,7 @@ Have an idea? [Open an issue](../../issues/new).
 
 ## License
 
-Released under the [MIT License](LICENSE). Free to use, modify and share, with the copyright notice kept intact. The license does not permit unlawful use: see [Responsible use](#responsible-use).
+Released under the [Apache License 2.0](LICENSE). Free to use, modify and share, with the license and [NOTICE](NOTICE) kept intact. The license does not permit unlawful use: see [Responsible use](#responsible-use).
 
 ## Acknowledgements
 

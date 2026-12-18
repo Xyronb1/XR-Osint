@@ -16,7 +16,7 @@ VSVersionInfo(
         StringStruct('FileDescription', 'XR Osint - Username & Photo Intelligence Suite'),
         StringStruct('FileVersion', '14.1.0.0'),
         StringStruct('InternalName', 'XR Osint'),
-        StringStruct('LegalCopyright', 'Copyright (c) 2026 Xyron. MIT License.'),
+        StringStruct('LegalCopyright', 'Copyright (c) 2026 Xyron. Apache License 2.0.'),
         StringStruct('OriginalFilename', 'XR Osint.exe'),
         StringStruct('ProductName', 'XR Osint Suite Pro'),
         StringStruct('ProductVersion', '14.1.0.0')
